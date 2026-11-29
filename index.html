@@ -4003,7 +4003,23 @@ async function listenWrite(){
    Telefonens egen AI är för liten för att höra sång. Gemini hör orden mycket bättre, på alla språk.
    Ljudet (helst bara sången) skickas till Google. Nyckeln sparas bara i den här telefonen. */
 let gemKey=LS.get("ks_gem","");
-const GEM_MODELS=["gemini-2.5-flash","gemini-flash-latest","gemini-2.0-flash"];
+let GEM_MODELS=["gemini-3.8-flash","gemini-flash-latest"];
+/* fråga Google vilka modeller nyckeln får använda och ta den nyaste "flash" (snabb och bra på ljud) */
+async function gemModels(force){
+  const c=LS.get("ks_gemM",null);if(!force&&c&&Date.now()-c.at<864e5&&c.list.length){GEM_MODELS=c.list;return GEM_MODELS;}
+  try{
+    const r=await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",{headers:{"x-goog-api-key":gemKey}});
+    if(!r.ok)return GEM_MODELS;const j=await r.json();
+    const v=n=>{const m=n.match(/gemini-(\d+)(?:\.(\d+))?-flash$/);return m?+m[1]*100+(+m[2]||0):-1;};
+    const ok=(j.models||[]).filter(x=>(x.supportedGenerationMethods||[]).includes("generateContent")).map(x=>x.name.replace(/^models\//,""));
+    const flash=ok.filter(n=>v(n)>=0).sort((x,y)=>v(y)-v(x));
+    const list=[...new Set([...flash.slice(0,2),...(ok.includes("gemini-flash-latest")?["gemini-flash-latest"]:[]),...GEM_MODELS])];
+    if(flash.length){GEM_MODELS=list;LS.set("ks_gemM",{at:Date.now(),list});}
+  }catch(e){}
+  return GEM_MODELS;
+}
+/* Google säger ibland själv vilken modell man ska byta till */
+function gemHint(raw){const m=String(raw).match(/use (?:models\/)?(gemini-[\w.-]+?)[\s.,'"]/i);if(m&&!GEM_MODELS.includes(m[1])){GEM_MODELS.unshift(m[1]);LS.set("ks_gemM",null);}}
 function gemUI(){
   const has=!!gemKey;$("gemKeyRow").hidden=has;$("gemReady").hidden=!has;
   $("bGem").textContent=lyrics.length&&cur&&cur.lyrState!=="none"?"Låt Gemini lägga texten i takt":"Låt Gemini skriva texten";
@@ -4083,7 +4099,7 @@ function gemPost(url,body,signal,onUp,onText){
   });
 }
 /* snabbast först: "tänkandet" stängs av — det är det som tar minuter, och behövs inte för att skriva av en text */
-const GEM_THINK=[{thinkingBudget:0},{thinkingLevel:"low"},null];
+const GEM_THINK=[{thinkingLevel:"minimal"},{thinkingBudget:0},{thinkingLevel:"low"},null];
 async function gemCall(body,signal,onUp,onText){
   let last="";
   for(const m of GEM_MODELS){
@@ -4138,6 +4154,7 @@ async function gemOne(clip,prompt,signal){
       if(r.status>=500){const er=new Error("Google hade problem ("+r.status+")");er.retry=true;throw er;}
       if(gemOK&&gemOK.m===m&&gemOK.th===th)gemOK=null;
       if(r.status===400&&/think/i.test(raw))continue;
+      if(r.status===404){gemHint(raw);const h=GEM_MODELS[0];if(!plan.some(p=>p[0]===h))GEM_THINK.forEach(t=>plan.push([h,t]));}
       skipM=m;                                                   /* 404 m.m.: nästa modell */
     }
   }
@@ -4151,6 +4168,7 @@ async function gemRun(){
   bgCancel();fg=my;syncBusy=true;lyrStatus();renderLib();closeSheet();
   try{
     jobShow(4,"✨ Förbereder ljudet…","",true);
+    await gemModels(false);if(mySong!==songId)return;
     const voc=base&&base.voc&&!rec.instr&&(ai.state==="done"||rec.hasStems);
     const mono=voc?monoOf(base.voc.L,base.voc.R):monoOf(buf.getChannelData(0),buf.numberOfChannels>1?buf.getChannelData(1):buf.getChannelData(0));
     const x16=res16(mono,buf.sampleRate),dur=x16.length/16000;
@@ -4220,7 +4238,8 @@ $("bGem").onclick=()=>gemRun();
 $("bGemTest").onclick=async()=>{
   const st=$("gemSt");st.className="status";st.innerHTML='<span class="spn"></span>Testar kontakten med Google…';
   const out=[];
-  for(const m of ["gemini-2.5-flash","gemini-flash-latest"]){
+  const ms=await gemModels(true);out.push("Modeller: "+esc(ms.slice(0,3).join(", ")));
+  for(const m of ms.slice(0,2)){
     const t0=performance.now(),c=new AbortController(),to=setTimeout(()=>c.abort(),30000);
     try{
       const r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+m+":generateContent",{method:"POST",signal:c.signal,
