@@ -1630,7 +1630,7 @@ body.synOn #toast{top:calc(env(safe-area-inset-top,0px) + 60px)!important;z-inde
       <div id="gemKeyRow">
         <div class="note" style="margin-top:0">Telefonens egen AI är för liten för att höra sång. Googles Gemini hör orden mycket bättre, även på finska. Det kostar inget, men du behöver en egen nyckel (en gång):</div>
         <ol class="gemSteps"><li>Öppna <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> och logga in med Google.</li><li>Tryck <b>Create API key</b> och kopiera nyckeln.</li><li>Klistra in den här.</li></ol>
-        <div class="gemIn"><input class="inp" id="inGem" type="password" autocomplete="off" placeholder="AIza…"><button class="btn" id="bGemSave">Spara</button></div>
+        <div class="gemIn"><input class="inp" id="inGem" type="password" autocomplete="off" placeholder="Klistra in nyckeln (AQ.… eller AIza…)"><button class="btn" id="bGemSave">Spara</button></div>
       </div>
       <div id="gemReady" hidden>
         <button class="btn" id="bGem">Låt Gemini skriva texten</button>
@@ -3970,7 +3970,7 @@ function gemUI(){
   const has=!!gemKey;$("gemKeyRow").hidden=has;$("gemReady").hidden=!has;
   $("bGem").textContent=lyrics.length&&cur&&cur.lyrState!=="none"?"Låt Gemini lägga texten i takt":"Låt Gemini skriva texten";
 }
-$("bGemSave").onclick=()=>{const k=$("inGem").value.trim();if(!/^AIza[\w-]{20,}$/.test(k)){toast("Det ser inte ut som en Gemini-nyckel (börjar med AIza…)","e");return;}gemKey=k;LS.set("ks_gem",k);$("inGem").value="";gemUI();toast("Nyckeln sparad ✓","s");};
+$("bGemSave").onclick=()=>{const k=$("inGem").value.trim();if(!/^(AIza[\w-]{20,}|AQ\.[\w.-]{20,}|[\w.-]{30,})$/.test(k)){toast("Det ser inte ut som en hel nyckel — tryck kopiera-ikonen bredvid nyckeln och klistra in igen","e");return;}gemKey=k;LS.set("ks_gem",k);$("inGem").value="";gemUI();toast("Nyckeln sparad ✓","s");};
 $("bGemForget").onclick=e=>{e.preventDefault();gemKey="";LS.set("ks_gem","");gemUI();};
 /* 16 kHz mono WAV — lagom stort (ca 2 MB per minut) */
 function wav16(mono,sr){
