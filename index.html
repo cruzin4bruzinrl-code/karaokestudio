@@ -1428,6 +1428,12 @@ body.synOn #toast{top:calc(env(safe-area-inset-top,0px) + 60px)!important;z-inde
 .synTap{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none;transition:transform .15s,box-shadow .2s,filter .2s}
 .synTap.held{transform:scale(.95);filter:brightness(1.12);box-shadow:0 0 0 6px rgba(255,255,255,.18),0 0 40px var(--md-pri,#ffb000)}
 .synLine.live{color:var(--md-pri,#ffb000);text-shadow:0 0 18px color-mix(in srgb,var(--md-pri,#ffb000) 60%,transparent)}
+.getTx .btn{width:100%}
+.getRow{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.getTx #bFetch{margin-top:10px}
+.manTx{margin-top:12px}
+.manTx summary{cursor:pointer;font-size:14px;font-weight:600;opacity:.8;padding:6px 0}
+.aiGuess .bh{opacity:.75}
 </style>
 </head>
 <body>
@@ -1614,22 +1620,21 @@ body.synOn #toast{top:calc(env(safe-area-inset-top,0px) + 60px)!important;z-inde
         <button class="chip" data-v="en">Engelska</button>
       </div>
     </div>
-    <div class="blk">
-      <div class="bh">Klistra in egen text <span class="tag">Suno m.m.</span></div>
-      <textarea class="inp" id="taLyr" rows="5" placeholder="Klistra in låttexten här…" style="resize:vertical;line-height:1.45"></textarea>
-      <button class="btn" id="bUseLyr" style="margin-top:12px">Använd texten</button>
-      <div class="note">AI:n lyssnar på sången och lägger varje rad där den sjungs. Rubriker som <b>[Verse]</b> och <b>[Chorus]</b> tas bort.</div>
-    </div>
-    <div class="blk">
-      <div class="bh">Eller hämta från nätet</div>
+    <div class="blk getTx">
+      <div class="bh">Få in rätt text</div>
       <div class="two"><input class="inp" id="inTitle" placeholder="Låttitel"><input class="inp" id="inArtist" placeholder="Artist"></div>
-      <button class="btn sec" id="bFetch">Sök färdig synkad text</button>
+      <button class="btn" id="bFetch">Hämta texten automatiskt</button>
       <div class="status" id="fetchSt"></div>
-    </div>
-    <div class="blk">
-      <div class="bh">Ingen text alls?</div>
-      <button class="btn sec" id="bListen">Låt AI skriva texten efter gehör</button>
-      <div class="note">AI:n skriver det den hör. Det blir sällan helt rätt på sång, så använd egen text om du har den.</div>
+      <div class="getRow">
+        <button class="btn sec" id="bWeb">Leta på nätet</button>
+        <button class="btn sec" id="bClip">Klistra in</button>
+      </div>
+      <div class="note"><b>Leta på nätet</b> öppnar en sökning på låten. Kopiera texten där, kom tillbaka och tryck <b>Klistra in</b>.<br><b>Suno-låt?</b> Öppna låten i Suno, kopiera texten under bilden och tryck <b>Klistra in</b>.</div>
+      <details class="manTx"><summary>Skriv eller ändra texten för hand</summary>
+        <textarea class="inp" id="taLyr" rows="5" placeholder="En rad per textrad…" style="resize:vertical;line-height:1.45;margin-top:10px"></textarea>
+        <button class="btn sec" id="bUseLyr" style="margin-top:10px">Använd texten</button>
+      </details>
+      <div class="note">När texten är inne lyssnar AI:n bara efter <b>var</b> raderna sjungs. Orden ändras aldrig. Rubriker som [Verse] och [Chorus] tas bort.</div>
     </div>
     <div class="blk">
       <div class="bh">Finjustera</div>
@@ -1649,7 +1654,12 @@ body.synOn #toast{top:calc(env(safe-area-inset-top,0px) + 60px)!important;z-inde
         <button class="hw sb" id="bSaveLrc">Spara text</button>
         <button class="hw sb danger" id="bClr">Rensa</button>
       </div>
-      <div class="note"><b>◉</b> på en rad sätter den till nuvarande tid. <b>Tap-synk:</b> spela och tryck TAP när varje rad börjar. Allt sparas för låten.</div>
+      <div class="note"><b>◉</b> på en rad sätter den till nuvarande tid. <b>Synka texten:</b> håll inne medan varje rad sjungs. Allt sparas för låten.</div>
+    </div>
+    <div class="blk aiGuess">
+      <div class="bh">Hittar du ingen text alls?</div>
+      <button class="hw sb" id="bListen">Låt AI gissa orden</button>
+      <div class="note">AI:n i telefonen hör sång dåligt, särskilt på finska och svenska. Många ord blir fel. Använd den bara som en grov början och rätta sedan.</div>
     </div>
   </div>
 
@@ -2900,7 +2910,7 @@ function saveRec(rec,now){
 }
 function parseName(n){
   const s=n.replace(/\.[^.]+$/,"").replace(/_+/g," ").replace(/\s*[\(\[][^\)\]]*(official|video|lyric|audio|hd|4k|remaster)[^\)\]]*[\)\]]/ig,"").trim();
-  const parts=s.split(/\s+[-–—]\s+/);
+  const parts=s.split(/\s+[-–—.|·•:]\s+/);
   if(parts.length>=2)return{artist:parts[0].trim(),title:parts.slice(1).join(" - ").trim()};
   return{artist:"",title:s};
 }
@@ -4124,6 +4134,16 @@ function useText(tx,src){
   toast(lines.length+" rader — "+(ready?"AI lägger dem i takt nu…":"läggs i takt när sången är bortplockad"),"s");
   kick();return true;
 }
+/* sökvarianter: titel som "Artist . Titel", taggar som (Suno) och v2 bort, artist ur titeln */
+function lrcTries(title,artist){
+  const clean=s=>s.replace(/[\(\[][^\)\]]*[\)\]]/g," ").replace(/\b(suno|udio|v\d+|remix|cover|karaoke|instrumental|lyrics?|official)\b/ig," ").replace(/\s+/g," ").trim();
+  const t=clean(title),a=clean(artist),sp=t.split(/\s+[-–—.|·•:]\s+/),out=[];
+  const add=o=>{const k=JSON.stringify(o);if(!out.some(x=>JSON.stringify(x)===k)&&Object.values(o).every(v=>v))out.push(o);};
+  if(a)add({track_name:t,artist_name:a});
+  if(sp.length>=2){add({track_name:sp.slice(1).join(" "),artist_name:sp[0]});add({q:sp[0]+" "+sp.slice(1).join(" ")});add({track_name:sp.slice(1).join(" ")});}
+  add({q:(a+" "+t).trim()});add({track_name:t});
+  return out.slice(0,5);
+}
 async function lrcSearch(params){const r=await fetch("https://lrclib.net/api/search?"+new URLSearchParams(params));if(!r.ok)throw new Error("HTTP "+r.status);return r.json();}
 async function fetchLyrics(silent){
   const rec=cur,title=$("inTitle").value.trim(),artist=$("inArtist").value.trim(),mySong=songId;
@@ -4132,8 +4152,8 @@ async function fetchLyrics(silent){
   setSt("fetchSt",'<span class="spn"></span>Söker i textdatabasen…');$("bFetch").disabled=true;
   try{
     let arr=[];
-    if(artist)arr=await lrcSearch({track_name:title,artist_name:artist});
-    if(!arr.length)arr=await lrcSearch({q:(artist+" "+title).trim()});
+    const tries=lrcTries(title,artist);
+    for(const p of tries){try{arr=await lrcSearch(p);}catch(e){if(p===tries[tries.length-1])throw e;}if(arr.length)break;}
     if(mySong!==songId)return false;
     if(silent&&lyrics.length){setSt("fetchSt","");return false;}        /* texten hann komma på annat sätt */
     const dur=buf.duration,synced=arr.filter(x=>x.syncedLyrics);
@@ -4158,6 +4178,21 @@ async function fetchLyrics(silent){
   return false;
 }
 $("bFetch").onclick=()=>fetchLyrics(false);
+$("bWeb").onclick=()=>{
+  const t=($("inArtist").value+" "+$("inTitle").value).replace(/[\(\[][^\)\]]*[\)\]]/g," ").trim();
+  if(!t){toast("Skriv låttitel först","e");return;}
+  window.open("https://www.google.com/search?q="+encodeURIComponent(t+" lyrics"),"_blank","noopener");
+  toast("Kopiera texten, kom tillbaka och tryck Klistra in");
+};
+$("bClip").onclick=async()=>{
+  let tx="";
+  try{tx=await navigator.clipboard.readText();}catch(e){}
+  if(!tx||tx.trim().split(/\n/).filter(Boolean).length<2){
+    $("taLyr").closest("details").open=true;$("taLyr").focus();
+    toast(tx?"Urklippet hade bara en rad — klistra in hela texten i rutan":"Håll fingret i rutan och välj Klistra in","e");return;}
+  $("taLyr").value=tx;
+  if(useText(tx,"inklistrad text"))toast("Texten är inne — AI:n letar var raderna sjungs","s");
+};
 $("bUseLyr").onclick=()=>{if(useText($("taLyr").value)){$("taLyr").value="";closeSheet();}};
 $("bListen").onclick=()=>listenWrite();
 $("bResync").onclick=()=>{
