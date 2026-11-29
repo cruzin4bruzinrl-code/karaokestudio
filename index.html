@@ -1439,6 +1439,25 @@ body.synOn #toast{top:calc(env(safe-area-inset-top,0px) + 60px)!important;z-inde
 .gemIn{display:grid;grid-template-columns:1fr auto;gap:8px}
 .gemIn .btn{width:auto;padding:0 18px;margin:0}
 .gemBlk #bGem{width:100%}
+
+/* ═════════ Rätta raden ═════════ */
+.lCur,.lPrev,.lNext{cursor:pointer;-webkit-tap-highlight-color:transparent}
+.fixBox{position:fixed;inset:0;z-index:9400;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center;animation:fxIn .25s ease-out}
+.fixBox[hidden]{display:none}
+@keyframes fxIn{from{opacity:0}}
+.fixCard{width:100%;max-width:460px;box-sizing:border-box;background:#1c1d21;color:#f2f2f2;border-radius:26px 26px 0 0;padding:16px 16px calc(env(safe-area-inset-bottom,0px) + 16px);display:flex;flex-direction:column;gap:10px;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;animation:fxUp .3s cubic-bezier(.2,.9,.3,1)}
+@keyframes fxUp{from{transform:translateY(40px)}}
+.fixTop{display:flex;align-items:center;justify-content:space-between}
+.fixTop b{font-size:18px;display:block}.fixTop small{font-size:12px;opacity:.6}
+.fixBox button{font:inherit;color:inherit;border:0;cursor:pointer;box-shadow:none}
+.fixIc{width:40px;height:40px;border-radius:20px;background:rgba(255,255,255,.08)}
+.fixCtx{font-size:13px;opacity:.45;min-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#fixTa{width:100%;box-sizing:border-box;font:600 20px/1.35 system-ui,sans-serif;color:#fff;background:#121316;border:2px solid var(--md-pri,#ffb000);border-radius:16px;padding:12px 14px;resize:none;outline:none}
+.fixRow{display:grid;grid-template-columns:1fr 1.2fr 1fr;gap:8px}
+.fixRow button{height:48px;border-radius:16px;background:rgba(255,255,255,.09);font-size:14px;font-weight:700}
+.fixRow button:disabled{opacity:.3}
+.fixOk{height:54px;border-radius:18px;background:var(--md-pri,#ffb000)!important;color:var(--md-onPri,#111)!important;font-size:17px!important;font-weight:800!important}
+.fixTip{font-size:12px;opacity:.5;text-align:center;line-height:1.4}
 </style>
 </head>
 <body>
@@ -1647,7 +1666,7 @@ body.synOn #toast{top:calc(env(safe-area-inset-top,0px) + 60px)!important;z-inde
         <button class="btn sec" id="bClip">Klistra in</button>
       </div>
       <div class="note"><b>Leta på nätet</b> öppnar en sökning på låten. Kopiera texten där, kom tillbaka och tryck <b>Klistra in</b>.<br><b>Suno-låt?</b> Öppna låten i Suno, kopiera texten under bilden och tryck <b>Klistra in</b>.</div>
-      <details class="manTx"><summary>Skriv eller ändra texten för hand</summary>
+      <details class="manTx"><summary>Skriv in hela texten för hand</summary>
         <textarea class="inp" id="taLyr" rows="5" placeholder="En rad per textrad…" style="resize:vertical;line-height:1.45;margin-top:10px"></textarea>
         <button class="btn sec" id="bUseLyr" style="margin-top:10px">Använd texten</button>
       </details>
@@ -1791,6 +1810,21 @@ body.synOn #toast{top:calc(env(safe-area-inset-top,0px) + 60px)!important;z-inde
   </div>
 </div>
 
+<div class="fixBox" id="fix" hidden>
+  <div class="fixCard">
+    <div class="fixTop"><div><b>Rätta raden</b><small id="fixN"></small></div><button class="fixIc" id="fixX" aria-label="Stäng">✕</button></div>
+    <div class="fixCtx" id="fixPrevL"></div>
+    <textarea id="fixTa" rows="2" spellcheck="true" autocapitalize="sentences"></textarea>
+    <div class="fixCtx" id="fixNextL"></div>
+    <div class="fixRow">
+      <button id="fixPrev" aria-label="Förra raden">◀ Förra</button>
+      <button id="fixPlay">▶ Lyssna</button>
+      <button id="fixNext" aria-label="Nästa raden">Nästa ▶</button>
+    </div>
+    <button id="fixSave" class="fixOk">Spara</button>
+    <div class="fixTip">Skriv rätt ord och tryck Spara. <b>Nästa</b> sparar och går vidare. Tom rad = ta bort raden.</div>
+  </div>
+</div>
 <div class="syn" id="syn" hidden>
   <div class="synTop">
     <button class="synIc" id="synX" title="Stäng">✕</button>
@@ -3375,7 +3409,9 @@ function updChord(t,force){
 }
 function dots(dt){const n=clamp(Math.ceil(dt),1,3);return"●".repeat(n)+"○".repeat(3-n);}
 let wordEls=null,wordState="";
+let shownIdx=-1;
 function setLyr(prev,main,next,cls,idx,ln){
+  if(idx!=null)shownIdx=idx;
   const key=prev+"\u0001"+main+"\u0001"+next+"\u0001"+cls;
   if(key===lastLyrKey)return;
   const changedMain=lastLyrKey.split("\u0001")[1]!==main;lastLyrKey=key;
@@ -3956,7 +3992,7 @@ async function listenWrite(){
       if(sr&&sr.times&&sr.times.length===got.length)got.forEach((g,i)=>{const v=sr.times[i];if(isFinite(v))g.s=+v.toFixed(2);const q=sr.wt&&sr.wt[i];if(q&&q.w){g.w=q.w;g.e=q.e;}});
     }catch(e){if(e.cancel)return;console.warn("radsynk",e);}
     lyrics=got;lyrOffset=0;rec.lyrState="synced";rec.lyrInfo="skriven av AI efter gehör ("+langName(r.lang)+") — rätta gärna";
-    lyricsChanged();toast("AI skrev "+got.length+" rader ✓","s");
+    lyricsChanged();toast("AI skrev "+got.length+" rader ✓ — fel ord? Tryck på raden","s");
   }catch(e){if(mySong===songId&&!e.cancel){console.error(e);toast("AI-lyssningen misslyckades: "+(e.message||e),"e");}}
   finally{if(fg===my)fg=null;if(mySong===songId){syncBusy=false;jobHide();lyrStatus();renderLib();}}
 }
@@ -4099,12 +4135,57 @@ async function gemRun(){
     for(let i=0;i<out.length;i++){const o=out[i];o.s=+o.s.toFixed(2);const nx=out[i+1];if(o.e!=null&&nx&&o.s+o.e>nx.s)delete o.e;if(o.e!=null&&nx&&nx.s-(o.s+o.e)>=2.5)o.brk=1;}
     lyrics=out;lyrOffset=0;rec.lyrState="synced";rec.lyrInfo=(have?"lagd i takt":"skriven")+" av Gemini"+(g.lang?" ("+langName(g.lang)+")":"");rec.wordsTried=false;
     if(g.lang&&!have)rec.lang=g.lang;
-    lyricsChanged();toast(have?"Gemini lade "+out.length+" rader i takt ✓":"Gemini skrev "+out.length+" rader ✓","s");
+    lyricsChanged();toast(have?"Gemini lade "+out.length+" rader i takt ✓":"Gemini skrev "+out.length+" rader ✓ — fel ord? Tryck på raden","s");
   }catch(e){if(mySong===songId&&e.name!=="AbortError")toast(e.message||String(e),"e");}
   finally{if(fg===my)fg=null;if(mySong===songId){syncBusy=false;jobHide();lyrStatus();renderLib();gemUI();}}
 }
 $("bGem").onclick=()=>gemRun();
 setTimeout(()=>{try{gemUI();}catch(e){}},0);
+
+
+/* ═════════ Rätta orden: tryck på en rad på skärmen ═════════ */
+const fx={i:-1,stopAt:null};
+function openFix(i){
+  if(!lyrSorted.length||tapMode)return;
+  i=clamp(i,0,lyrSorted.length-1);fx.i=i;
+  $("fixTa").value=lyrSorted[i].t;$("fixN").textContent="Rad "+(i+1)+" av "+lyrSorted.length;
+  $("fixPrevL").textContent=i>0?lyrSorted[i-1].t:"";$("fixNextL").textContent=lyrSorted[i+1]?lyrSorted[i+1].t:"";
+  $("fixPrev").disabled=i===0;$("fixNext").disabled=i>=lyrSorted.length-1;
+  $("fix").hidden=false;document.body.classList.add("fixOn");
+}
+function fixSave(){
+  const i=fx.i,l=lyrSorted[i];if(!l)return false;
+  const v=$("fixTa").value.replace(/\s+/g," ").trim();
+  if(!v){if(confirm("Ta bort raden?")){lyrics=lyrics.filter(x=>x!==l);lyricsChanged();return true;}return false;}
+  if(v!==l.t){
+    const n0=l.t.split(/\s+/).length,n1=v.split(/\s+/).length;
+    l.t=v;if(l.w&&n0!==n1){delete l.w;if(cur)cur.wordsTried=false;}
+    lastLyrKey="";if(cur){cur.lyrics=lyrSorted.map(packLyr);if(/AI|Gemini/.test(cur.lyrInfo||"")&&!/rättad/.test(cur.lyrInfo))cur.lyrInfo+=" · rättad av dig";saveRec(cur);}
+    renderList();
+  }
+  return true;
+}
+function fixClose(){fx.stopAt=null;$("fix").hidden=true;document.body.classList.remove("fixOn");lastLyrKey="";if(buf)updLyrics(curT(),true);}
+$("fixSave").onclick=()=>{if(fixSave()){fixClose();toast("Raden rättad ✓","s");}};
+$("fixX").onclick=fixClose;
+$("fix").addEventListener("click",e=>{if(e.target.id==="fix")fixClose();});
+$("fixPrev").onclick=()=>{if(fixSave())openFix(fx.i-1);};
+$("fixNext").onclick=()=>{if(fixSave())openFix(fx.i+1);};
+$("fixTa").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();$("fixNext").disabled?$("fixSave").click():$("fixNext").click();}});
+$("fixPlay").onclick=()=>{
+  const l=lyrSorted[fx.i];if(!l)return;const s=Math.max(0,l.s+lyrOffset-.4),nx=lyrSorted[fx.i+1];
+  fx.stopAt=l.e!=null?l.s+lyrOffset+l.e+.4:nx?nx.s+lyrOffset+.2:s+6;
+  if(playing)startAt(s);else{seek(s);togglePlay();}
+};
+setInterval(()=>{if(fx.stopAt!=null&&playing&&curT()>=fx.stopAt){fx.stopAt=null;pause();}},100);
+function fixFromScreen(d){
+  if(!cur||!lyrSorted.length||tapMode||syncBusy)return;
+  let i=shownIdx;if(i==null||i<0){const t=curT()-lyrOffset;i=Math.max(0,lyrSorted.findIndex(x=>x.s>t)-1);}
+  openFix(i+d);
+}
+$("lCur").addEventListener("click",()=>fixFromScreen(0));
+$("lPrev").addEventListener("click",()=>fixFromScreen(-1));
+$("lNext").addEventListener("click",()=>fixFromScreen(1));
 
 /* ── allt som behöver göras med den öppna låten, i rätt ordning, utan knapptryck ── */
 async function runPipeline(forceAI){
