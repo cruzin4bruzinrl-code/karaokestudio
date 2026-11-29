@@ -1434,6 +1434,11 @@ body.synOn #toast{top:calc(env(safe-area-inset-top,0px) + 60px)!important;z-inde
 .manTx{margin-top:12px}
 .manTx summary{cursor:pointer;font-size:14px;font-weight:600;opacity:.8;padding:6px 0}
 .aiGuess .bh{opacity:.75}
+.gemSteps{margin:8px 0 10px;padding-left:20px;font-size:13px;line-height:1.5;opacity:.85}
+.gemSteps a,.gemBlk a{color:inherit;text-decoration:underline}
+.gemIn{display:grid;grid-template-columns:1fr auto;gap:8px}
+.gemIn .btn{width:auto;padding:0 18px;margin:0}
+.gemBlk #bGem{width:100%}
 </style>
 </head>
 <body>
@@ -1618,6 +1623,18 @@ body.synOn #toast{top:calc(env(safe-area-inset-top,0px) + 60px)!important;z-inde
         <button class="chip" data-v="sv">Svenska</button>
         <button class="chip" data-v="fi">Finska</button>
         <button class="chip" data-v="en">Engelska</button>
+      </div>
+    </div>
+    <div class="blk gemBlk">
+      <div class="bh">Bättre AI <span class="tag">Gemini</span></div>
+      <div id="gemKeyRow">
+        <div class="note" style="margin-top:0">Telefonens egen AI är för liten för att höra sång. Googles Gemini hör orden mycket bättre, även på finska. Det kostar inget, men du behöver en egen nyckel (en gång):</div>
+        <ol class="gemSteps"><li>Öppna <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> och logga in med Google.</li><li>Tryck <b>Create API key</b> och kopiera nyckeln.</li><li>Klistra in den här.</li></ol>
+        <div class="gemIn"><input class="inp" id="inGem" type="password" autocomplete="off" placeholder="AIza…"><button class="btn" id="bGemSave">Spara</button></div>
+      </div>
+      <div id="gemReady" hidden>
+        <button class="btn" id="bGem">Låt Gemini skriva texten</button>
+        <div class="note">Har du klistrat in texten lägger Gemini bara den i takt och ändrar inga ord. Annars skriver den texten själv. Sången skickas till Google. <a href="#" id="bGemForget">Ta bort nyckeln</a></div>
       </div>
     </div>
     <div class="blk getTx">
@@ -3944,6 +3961,90 @@ async function listenWrite(){
   finally{if(fg===my)fg=null;if(mySong===songId){syncBusy=false;jobHide();lyrStatus();renderLib();}}
 }
 
+/* ═════════ Bättre AI: Gemini i molnet (gratis nyckel från Google AI Studio) ═════════
+   Telefonens egen AI är för liten för att höra sång. Gemini hör orden mycket bättre, på alla språk.
+   Ljudet (helst bara sången) skickas till Google. Nyckeln sparas bara i den här telefonen. */
+let gemKey=LS.get("ks_gem","");
+const GEM_MODELS=["gemini-flash-latest","gemini-2.5-flash","gemini-2.0-flash"];
+function gemUI(){
+  const has=!!gemKey;$("gemKeyRow").hidden=has;$("gemReady").hidden=!has;
+  $("bGem").textContent=lyrics.length&&cur&&cur.lyrState!=="none"?"Låt Gemini lägga texten i takt":"Låt Gemini skriva texten";
+}
+$("bGemSave").onclick=()=>{const k=$("inGem").value.trim();if(!/^AIza[\w-]{20,}$/.test(k)){toast("Det ser inte ut som en Gemini-nyckel (börjar med AIza…)","e");return;}gemKey=k;LS.set("ks_gem",k);$("inGem").value="";gemUI();toast("Nyckeln sparad ✓","s");};
+$("bGemForget").onclick=e=>{e.preventDefault();gemKey="";LS.set("ks_gem","");gemUI();};
+/* 16 kHz mono WAV — lagom stort (ca 2 MB per minut) */
+function wav16(mono,sr){
+  const R=16000,ratio=sr/R,n=Math.floor(mono.length/ratio),pcm=new Int16Array(n);
+  let pk=1e-4;for(let i=0;i<mono.length;i+=7)pk=Math.max(pk,Math.abs(mono[i]));const g=Math.min(8,.95/pk);
+  for(let i=0;i<n;i++){const a=Math.floor(i*ratio),b=Math.min(mono.length,Math.floor((i+1)*ratio));let s=0;for(let k=a;k<b;k++)s+=mono[k];const v=s/Math.max(1,b-a)*g;pcm[i]=Math.max(-32768,Math.min(32767,v*32767));}
+  const buf8=new ArrayBuffer(44+n*2),d=new DataView(buf8),w=(o,s)=>{for(let i=0;i<s.length;i++)d.setUint8(o+i,s.charCodeAt(i));};
+  w(0,"RIFF");d.setUint32(4,36+n*2,true);w(8,"WAVE");w(12,"fmt ");d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,1,true);
+  d.setUint32(24,R,true);d.setUint32(28,R*2,true);d.setUint16(32,2,true);d.setUint16(34,16,true);w(36,"data");d.setUint32(40,n*2,true);
+  new Int16Array(buf8,44).set(pcm);return new Uint8Array(buf8);
+}
+function b64(u8){let s="";const C=0x8000;for(let i=0;i<u8.length;i+=C)s+=String.fromCharCode.apply(null,u8.subarray(i,i+C));return btoa(s);}
+const GLANG={sv:"Swedish",fi:"Finnish",en:"English",no:"Norwegian",da:"Danish",de:"German",es:"Spanish",fr:"French",it:"Italian",pt:"Portuguese",pl:"Polish",ru:"Russian",tr:"Turkish",ar:"Arabic"};
+async function gemCall(body,signal){
+  let last="";
+  for(const m of GEM_MODELS){
+    const r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+m+":generateContent",{method:"POST",signal,
+      headers:{"Content-Type":"application/json","x-goog-api-key":gemKey},body:JSON.stringify(body)});
+    if(r.ok){const j=await r.json();const t=(((j.candidates||[])[0]||{}).content||{}).parts;const tx=t?t.map(p=>p.text||"").join(""):"";if(tx)return tx;last="tomt svar";continue;}
+    const e=await r.text().catch(()=>"");last=r.status+" "+e.slice(0,160);
+    if(r.status===400&&/API key/i.test(e))throw new Error("Nyckeln fungerar inte. Kolla att du kopierat hela.");
+    if(r.status===403)throw new Error("Nyckeln saknar behörighet (403).");
+    if(r.status===429)throw new Error("Gratiskvoten är slut för stunden. Vänta en minut och försök igen.");
+    if(r.status!==404)break;                                   /* 404 = modellen finns inte, prova nästa */
+  }
+  throw new Error("Gemini svarade inte ("+last+")");
+}
+function gemParse(tx){
+  let s=tx.trim().replace(/^```(?:json)?/i,"").replace(/```$/,"").trim();
+  const i=s.indexOf("{"),j=s.lastIndexOf("}");if(i>=0&&j>i)s=s.slice(i,j+1);
+  const o=JSON.parse(s);const L=(o.lines||[]).map(x=>({t:String(x.text||"").trim(),s:+x.start,e:x.end!=null?+x.end:null})).filter(x=>x.t&&isFinite(x.s));
+  return{lang:o.language||"",lines:L};
+}
+async function gemRun(){
+  const rec=cur;if(!rec||!buf||syncBusy)return;
+  if(!gemKey){toast("Lägg in din Gemini-nyckel först","e");return;}
+  const mySong=songId,ctl=new AbortController(),my={cancel:()=>ctl.abort()};
+  const have=lyrics.length&&rec.lyrState!=="none"?lyrSorted.map(l=>l.t):null;
+  bgCancel();fg=my;syncBusy=true;lyrStatus();renderLib();closeSheet();
+  try{
+    jobShow(8,"✨ Packar ljudet…","",true);
+    const voc=base&&base.voc&&!rec.instr&&(ai.state==="done"||rec.hasStems);
+    const mono=voc?monoOf(base.voc.L,base.voc.R):monoOf(buf.getChannelData(0),buf.numberOfChannels>1?buf.getChannelData(1):buf.getChannelData(0));
+    const lim=Math.min(mono.length,buf.sampleRate*600);
+    const data=b64(wav16(mono.subarray(0,lim),buf.sampleRate));
+    const lang=langSel!=="auto"?GLANG[langSel]||langSel:(have?{sv:"Swedish",fi:"Finnish",en:"English"}[effLang(have)]||"":"");
+    const what=voc?"This audio is the isolated lead vocal of a song (music removed).":"This audio is a song.";
+    const prompt=have
+      ?what+" Here are the exact lyrics, one line per row:\n"+have.map((t,i)=>(i+1)+". "+t).join("\n")+"\n\nFor EVERY numbered line, give the time in seconds (from the start of the audio, 0.1 s precision) when the singer starts singing that line, and when it ends. Keep the lines in order, keep the text exactly as given, do not skip or merge lines. If a line is repeated in the song but listed once, use its first occurrence. Answer with JSON only: {\"language\":\"<iso code>\",\"lines\":[{\"n\":1,\"text\":\"...\",\"start\":12.3,\"end\":15.0}]}"
+      :what+" Transcribe the sung lyrics exactly as sung"+(lang?" (the language is "+lang+")":"")+", in the original language. Do not translate, do not correct grammar, do not invent words you cannot hear. Split into short lyric lines like on a lyrics sheet (about 3–9 words each). Include repeated choruses every time they are sung. For each line give start and end time in seconds from the start of the audio with 0.1 s precision. Answer with JSON only: {\"language\":\"<iso code>\",\"lines\":[{\"text\":\"...\",\"start\":12.3,\"end\":15.0}]}";
+    jobShow(30,"✨ Gemini lyssnar på sången…","Brukar ta 10–40 sekunder",true);
+    const tx=await gemCall({contents:[{parts:[{inline_data:{mime_type:"audio/wav",data}},{text:prompt}]}],generationConfig:{temperature:0,responseMimeType:"application/json"}},ctl.signal);
+    if(mySong!==songId)return;
+    jobShow(90,"✨ Lägger in texten…","",true);
+    const g=gemParse(tx);if(!g.lines.length)throw new Error("Gemini hörde ingen sång");
+    let out;
+    if(have){
+      out=have.map((t,i)=>{const m=g.lines.find(x=>x.n===i+1)||g.lines[i];const o={t,s:m&&isFinite(m.s)?m.s:NaN};if(m&&m.e!=null&&m.e>m.s)o.e=+(m.e-m.s).toFixed(2);return o;});
+      for(let i=0;i<out.length;i++)if(!isFinite(out[i].s))out[i].s=i?out[i-1].s+2:0;
+    }else out=g.lines.map(x=>{const o={t:x.t,s:x.s};if(x.e!=null&&x.e>x.s)o.e=+(x.e-x.s).toFixed(2);return o;});
+    out.sort((a,b)=>a.s-b.s);
+    /* finslipa: dra varje radstart till närmaste ställe där sången faktiskt börjar */
+    let snapped=0;
+    try{const c=analyzed?synData():null;if(c&&c.ons.length)out.forEach(o=>{let best=null,bd=.9;for(const t of c.ons){const d=Math.abs(t-o.s);if(d<bd){bd=d;best=t;}}if(best!=null){o.s=+best.toFixed(2);snapped++;}});}catch(e){}
+    for(let i=0;i<out.length;i++){const o=out[i];o.s=+o.s.toFixed(2);const nx=out[i+1];if(o.e!=null&&nx&&o.s+o.e>nx.s)delete o.e;if(o.e!=null&&nx&&nx.s-(o.s+o.e)>=2.5)o.brk=1;}
+    lyrics=out;lyrOffset=0;rec.lyrState="synced";rec.lyrInfo=(have?"lagd i takt":"skriven")+" av Gemini"+(g.lang?" ("+langName(g.lang)+")":"");rec.wordsTried=false;
+    if(g.lang&&!have)rec.lang=g.lang;
+    lyricsChanged();toast(have?"Gemini lade "+out.length+" rader i takt ✓":"Gemini skrev "+out.length+" rader ✓","s");
+  }catch(e){if(mySong===songId&&e.name!=="AbortError")toast(e.message||String(e),"e");}
+  finally{if(fg===my)fg=null;if(mySong===songId){syncBusy=false;jobHide();lyrStatus();renderLib();gemUI();}}
+}
+$("bGem").onclick=()=>gemRun();
+setTimeout(()=>{try{gemUI();}catch(e){}},0);
+
 /* ── allt som behöver göras med den öppna låten, i rätt ordning, utan knapptryck ── */
 async function runPipeline(forceAI){
   if(!buf||!cur)return;
@@ -4667,7 +4768,7 @@ function dl(blob,name){const a=document.createElement("a");a.href=URL.createObje
 /* ── ark, scenläge, status ── */
 function openSheet(id){
   $("sheetWrap").classList.add("on");document.querySelectorAll(".sheet").forEach(s=>s.classList.toggle("on",s.id===id));
-  if(id==="sh-mix"){syncMixUI();aiStatus();}if(id==="sh-lib")renderLib();if(id==="sh-text")lyrStatus();if(id==="sh-more"){storeInfo();latStatus();}if(id==="sh-sing")latStatus();
+  if(id==="sh-mix"){syncMixUI();aiStatus();}if(id==="sh-lib")renderLib();if(id==="sh-text"){lyrStatus();gemUI();}if(id==="sh-more"){storeInfo();latStatus();}if(id==="sh-sing")latStatus();
 }
 /* mät hörlurarnas fördröjning: 12 klick, du trycker i takt, vi jämför när du tryckte med när telefonen tror att klicket hördes */
 let cal=null;
