@@ -3972,7 +3972,50 @@ function gemUI(){
 }
 $("bGemSave").onclick=()=>{const k=$("inGem").value.trim();if(!/^(AIza[\w-]{20,}|AQ\.[\w.-]{20,}|[\w.-]{30,})$/.test(k)){toast("Det ser inte ut som en hel nyckel — tryck kopiera-ikonen bredvid nyckeln och klistra in igen","e");return;}gemKey=k;LS.set("ks_gem",k);$("inGem").value="";gemUI();toast("Nyckeln sparad ✓","s");};
 $("bGemForget").onclick=e=>{e.preventDefault();gemKey="";LS.set("ks_gem","");gemUI();};
-/* 16 kHz mono WAV — lagom stort (ca 2 MB per minut) */
+/* 16 kHz mono — det Gemini ändå lyssnar på */
+function res16(mono,sr){
+  const R=16000,ratio=sr/R,n=Math.floor(mono.length/ratio),o=new Float32Array(n);
+  let pk=1e-4;for(let i=0;i<mono.length;i+=7)pk=Math.max(pk,Math.abs(mono[i]));const g=Math.min(8,.95/pk);
+  for(let i=0;i<n;i++){const a=Math.floor(i*ratio),b=Math.min(mono.length,Math.floor((i+1)*ratio));let s=0;for(let k=a;k<b;k++)s+=mono[k];o[i]=Math.max(-1,Math.min(1,s/Math.max(1,b-a)*g));}
+  return o;
+}
+/* Opus i Ogg via telefonens egen kodare: ca 0,25 MB per minut i stället för 2 MB — mycket snabbare uppladdning */
+const OGG_CRC=(()=>{const t=new Uint32Array(256);for(let i=0;i<256;i++){let r=i<<24;for(let k=0;k<8;k++)r=r&0x80000000?(r<<1)^0x04c11db7:r<<1;t[i]=r>>>0;}return t;})();
+function oggPage(type,gran,serial,seq,packets){
+  const lace=[];packets.forEach(p=>{let n=p.length;while(n>=255){lace.push(255);n-=255;}lace.push(n);});
+  const body=packets.reduce((s,p)=>s+p.length,0),pg=new Uint8Array(27+lace.length+body),d=new DataView(pg.buffer);
+  pg.set([79,103,103,83],0);pg[4]=0;pg[5]=type;d.setUint32(6,gran%4294967296,true);d.setUint32(10,Math.floor(gran/4294967296),true);
+  d.setUint32(14,serial,true);d.setUint32(18,seq,true);pg[26]=lace.length;pg.set(lace,27);
+  let o=27+lace.length;packets.forEach(p=>{pg.set(p,o);o+=p.length;});
+  let c=0;for(let i=0;i<pg.length;i++)c=((c<<8)^OGG_CRC[((c>>>24)^pg[i])&255])>>>0;d.setUint32(22,c,true);
+  return pg;
+}
+async function ogg16(x){
+  if(typeof AudioEncoder==="undefined")return null;
+  const cfg={codec:"opus",sampleRate:16000,numberOfChannels:1,bitrate:32000};
+  try{const s=await AudioEncoder.isConfigSupported(cfg);if(!s.supported)return null;}catch(e){return null;}
+  const pk=[];let err=null;
+  const enc=new AudioEncoder({output:c=>{const b=new Uint8Array(c.byteLength);c.copyTo(b);pk.push({b,d:c.duration||20000});},error:e=>{err=e;}});
+  enc.configure(cfg);
+  const F=16000;for(let i=0;i<x.length;i+=F){const part=x.subarray(i,Math.min(x.length,i+F));
+    enc.encode(new AudioData({format:"f32",sampleRate:16000,numberOfFrames:part.length,numberOfChannels:1,timestamp:Math.round(i/16000*1e6),data:part}));
+    if(enc.encodeQueueSize>40)await new Promise(r=>setTimeout(r,0));}
+  await enc.flush();enc.close();if(err||!pk.length)return null;
+  const serial=(Math.random()*4294967295)>>>0,pages=[];let seq=0;
+  const head=new Uint8Array(19);head.set([79,112,117,115,72,101,97,100],0);head[8]=1;head[9]=1;new DataView(head.buffer).setUint16(10,312,true);new DataView(head.buffer).setUint32(12,16000,true);
+  const vend=[107,115],tags=new Uint8Array(8+4+vend.length+4);tags.set([79,112,117,115,84,97,103,115],0);new DataView(tags.buffer).setUint32(8,vend.length,true);tags.set(vend,12);
+  pages.push(oggPage(2,0,serial,seq++,[head]));pages.push(oggPage(0,0,serial,seq++,[tags]));
+  let gran=312,cur=[],segs=0;
+  for(let i=0;i<pk.length;i++){
+    const p=pk[i],ns=Math.floor(p.b.length/255)+1;
+    if(segs+ns>255){pages.push(oggPage(0,gran,serial,seq++,cur));cur=[];segs=0;}
+    cur.push(p.b);segs+=ns;gran+=Math.round(p.d*48000/1e6);
+  }
+  pages.push(oggPage(4,gran,serial,seq++,cur));
+  const n=pages.reduce((s,p)=>s+p.length,0),out=new Uint8Array(n);let o=0;pages.forEach(p=>{out.set(p,o);o+=p.length;});
+  return out;
+}
+/* reserv: 16 kHz mono WAV (ca 2 MB per minut) */
 function wav16(mono,sr){
   const R=16000,ratio=sr/R,n=Math.floor(mono.length/ratio),pcm=new Int16Array(n);
   let pk=1e-4;for(let i=0;i<mono.length;i+=7)pk=Math.max(pk,Math.abs(mono[i]));const g=Math.min(8,.95/pk);
@@ -3984,11 +4027,22 @@ function wav16(mono,sr){
 }
 function b64(u8){let s="";const C=0x8000;for(let i=0;i<u8.length;i+=C)s+=String.fromCharCode.apply(null,u8.subarray(i,i+C));return btoa(s);}
 const GLANG={sv:"Swedish",fi:"Finnish",en:"English",no:"Norwegian",da:"Danish",de:"German",es:"Spanish",fr:"French",it:"Italian",pt:"Portuguese",pl:"Polish",ru:"Russian",tr:"Turkish",ar:"Arabic"};
-async function gemCall(body,signal){
-  let last="";
+function gemPost(url,body,signal,onUp){
+  return new Promise((res,rej)=>{
+    const x=new XMLHttpRequest();x.open("POST",url);x.setRequestHeader("Content-Type","application/json");x.setRequestHeader("x-goog-api-key",gemKey);
+    x.timeout=240000;x.upload.onprogress=e=>{if(e.lengthComputable&&onUp)onUp(e.loaded/e.total);};
+    x.upload.onload=()=>onUp&&onUp(1);
+    x.onload=()=>res({ok:x.status>=200&&x.status<300,status:x.status,json:async()=>JSON.parse(x.responseText),text:async()=>x.responseText});
+    x.onerror=()=>rej(new Error("Ingen kontakt med Google — kolla internet"));
+    x.ontimeout=()=>rej(new Error("Gemini svarade inte på 4 minuter. Försök igen, gärna på wifi."));
+    if(signal)signal.addEventListener("abort",()=>{x.abort();const e=new Error("avbrutet");e.name="AbortError";rej(e);});
+    x.send(body);
+  });
+}
+async function gemCall(body,signal,onUp){
+  let last="";const payload=JSON.stringify(body);
   for(const m of GEM_MODELS){
-    const r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+m+":generateContent",{method:"POST",signal,
-      headers:{"Content-Type":"application/json","x-goog-api-key":gemKey},body:JSON.stringify(body)});
+    const r=await gemPost("https://generativelanguage.googleapis.com/v1beta/models/"+m+":generateContent",payload,signal,onUp);
     if(r.ok){const j=await r.json();const t=(((j.candidates||[])[0]||{}).content||{}).parts;const tx=t?t.map(p=>p.text||"").join(""):"";if(tx)return tx;last="tomt svar";continue;}
     const e=await r.text().catch(()=>"");last=r.status+" "+e.slice(0,160);
     if(r.status===400&&/API key/i.test(e))throw new Error("Nyckeln fungerar inte. Kolla att du kopierat hela.");
@@ -4015,14 +4069,21 @@ async function gemRun(){
     const voc=base&&base.voc&&!rec.instr&&(ai.state==="done"||rec.hasStems);
     const mono=voc?monoOf(base.voc.L,base.voc.R):monoOf(buf.getChannelData(0),buf.numberOfChannels>1?buf.getChannelData(1):buf.getChannelData(0));
     const lim=Math.min(mono.length,buf.sampleRate*600);
-    const data=b64(wav16(mono.subarray(0,lim),buf.sampleRate));
+    const x16=res16(mono.subarray(0,lim),buf.sampleRate);
+    let bytes=await ogg16(x16),mime="audio/ogg";
+    if(!bytes){bytes=wav16(mono.subarray(0,lim),buf.sampleRate);mime="audio/wav";}
+    if(mySong!==songId)return;
+    const data=b64(bytes),mb=(bytes.length/1048576).toFixed(1).replace(".",",");
     const lang=langSel!=="auto"?GLANG[langSel]||langSel:(have?{sv:"Swedish",fi:"Finnish",en:"English"}[effLang(have)]||"":"");
     const what=voc?"This audio is the isolated lead vocal of a song (music removed).":"This audio is a song.";
     const prompt=have
       ?what+" Here are the exact lyrics, one line per row:\n"+have.map((t,i)=>(i+1)+". "+t).join("\n")+"\n\nFor EVERY numbered line, give the time in seconds (from the start of the audio, 0.1 s precision) when the singer starts singing that line, and when it ends. Keep the lines in order, keep the text exactly as given, do not skip or merge lines. If a line is repeated in the song but listed once, use its first occurrence. Answer with JSON only: {\"language\":\"<iso code>\",\"lines\":[{\"n\":1,\"text\":\"...\",\"start\":12.3,\"end\":15.0}]}"
       :what+" Transcribe the sung lyrics exactly as sung"+(lang?" (the language is "+lang+")":"")+", in the original language. Do not translate, do not correct grammar, do not invent words you cannot hear. Split into short lyric lines like on a lyrics sheet (about 3–9 words each). Include repeated choruses every time they are sung. For each line give start and end time in seconds from the start of the audio with 0.1 s precision. Answer with JSON only: {\"language\":\"<iso code>\",\"lines\":[{\"text\":\"...\",\"start\":12.3,\"end\":15.0}]}";
-    jobShow(30,"✨ Gemini lyssnar på sången…","Brukar ta 10–40 sekunder",true);
-    const tx=await gemCall({contents:[{parts:[{inline_data:{mime_type:"audio/wav",data}},{text:prompt}]}],generationConfig:{temperature:0,responseMimeType:"application/json"}},ctl.signal);
+    let up=0,t0=0;const tick=setInterval(()=>{if(up<1)jobShow(10+up*20,"✨ Skickar sången till Gemini… "+Math.round(up*100)+" %",mb+" MB",true);
+      else{if(!t0)t0=Date.now();const s=Math.round((Date.now()-t0)/1000);jobShow(Math.min(88,30+s*1.2),"✨ Gemini lyssnar på sången… "+s+" s","Brukar ta 20–60 sekunder för en hel låt",true);}},500);
+    let tx;
+    try{tx=await gemCall({contents:[{parts:[{inline_data:{mime_type:mime,data}},{text:prompt}]}],generationConfig:{temperature:0,responseMimeType:"application/json"}},ctl.signal,p=>{up=p;});}
+    finally{clearInterval(tick);}
     if(mySong!==songId)return;
     jobShow(90,"✨ Lägger in texten…","",true);
     const g=gemParse(tx);if(!g.lines.length)throw new Error("Gemini hörde ingen sång");
