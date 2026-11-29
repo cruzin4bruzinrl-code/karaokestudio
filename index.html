@@ -4107,6 +4107,40 @@ function gemParse(tx){
   const o=JSON.parse(s);const L=(o.lines||[]).map(x=>({t:String(x.text||"").trim(),s:+x.start,e:x.end!=null?+x.end:null})).filter(x=>x.t&&isFinite(x.s));
   return{lang:o.language||"",lines:L};
 }
+/* ett kort klipp i taget (ca 40 s): Gemini svarar på några sekunder, tiderna blir exaktare
+   och en bit som strular provas om utan att allt annat görs om */
+const CH_STEP=40,CH_PRE=3,CH_POST=5;let gemOK=null;
+async function gemOne(clip,prompt,signal){
+  const body={contents:[{parts:[{inline_data:{mime_type:"audio/wav",data:b64(wav16(clip,16000))}},{text:prompt}]}],
+    generationConfig:{temperature:0,responseMimeType:"application/json",maxOutputTokens:4096}};
+  let last="";
+  const plan=gemOK?[[gemOK.m,gemOK.th]]:[];GEM_MODELS.forEach(m=>GEM_THINK.forEach(th=>plan.push([m,th])));
+  let skipM=null;
+  for(const [m,th] of plan){
+    if(m===skipM)continue;
+    {
+      const b=JSON.parse(JSON.stringify(body));if(th)b.generationConfig.thinkingConfig=th;
+      const ctl=new AbortController(),kill=()=>ctl.abort();signal.addEventListener("abort",kill);
+      const to=setTimeout(kill,90000);
+      let r,raw="";
+      try{r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+m+":generateContent",{method:"POST",signal:ctl.signal,
+          headers:{"Content-Type":"application/json","x-goog-api-key":gemKey},body:JSON.stringify(b)});raw=await r.text();}
+      catch(e){clearTimeout(to);signal.removeEventListener("abort",kill);if(signal.aborted)throw e;const er=new Error("Gemini svarade inte på 90 s");er.retry=true;throw er;}
+      clearTimeout(to);signal.removeEventListener("abort",kill);
+      if(r.ok){let j;try{j=JSON.parse(raw);}catch(e){j={};}const ps=(((j.candidates||[])[0]||{}).content||{}).parts||[];
+        const tx=ps.filter(x=>!x.thought).map(x=>x.text||"").join("");gemOK={m,th};return tx||'{"lines":[]}';}
+      last=r.status+" "+raw.slice(0,200);
+      if(r.status===400&&/API key|api_key|credential/i.test(raw))throw new Error("Nyckeln fungerar inte. Kolla att du kopierat hela.");
+      if(r.status===401||r.status===403)throw new Error("Nyckeln saknar behörighet ("+r.status+"): "+raw.slice(0,120));
+      if(r.status===429){const er=new Error("Gratiskvoten är full just nu");er.retry=true;er.wait=true;throw er;}
+      if(r.status>=500){const er=new Error("Google hade problem ("+r.status+")");er.retry=true;throw er;}
+      if(gemOK&&gemOK.m===m&&gemOK.th===th)gemOK=null;
+      if(r.status===400&&/think/i.test(raw))continue;
+      skipM=m;                                                   /* 404 m.m.: nästa modell */
+    }
+  }
+  throw new Error("Gemini svarade inte ("+last+")");
+}
 async function gemRun(){
   const rec=cur;if(!rec||!buf||syncBusy)return;
   if(!gemKey){toast("Lägg in din Gemini-nyckel först","e");return;}
@@ -4114,47 +4148,69 @@ async function gemRun(){
   const have=lyrics.length&&rec.lyrState!=="none"?lyrSorted.map(l=>l.t):null;
   bgCancel();fg=my;syncBusy=true;lyrStatus();renderLib();closeSheet();
   try{
-    jobShow(8,"✨ Packar ljudet…","",true);
+    jobShow(4,"✨ Förbereder ljudet…","",true);
     const voc=base&&base.voc&&!rec.instr&&(ai.state==="done"||rec.hasStems);
     const mono=voc?monoOf(base.voc.L,base.voc.R):monoOf(buf.getChannelData(0),buf.numberOfChannels>1?buf.getChannelData(1):buf.getChannelData(0));
-    const lim=Math.min(mono.length,buf.sampleRate*600);
-    const x16=res16(mono.subarray(0,lim),buf.sampleRate);
-    let bytes=await ogg16(x16),mime="audio/ogg";
-    if(!bytes){bytes=wav16(mono.subarray(0,lim),buf.sampleRate);mime="audio/wav";}
-    if(mySong!==songId)return;
-    const data=b64(bytes),mb=(bytes.length/1048576).toFixed(1).replace(".",",");
+    const x16=res16(mono,buf.sampleRate),dur=x16.length/16000;
     const lang=langSel!=="auto"?GLANG[langSel]||langSel:(have?{sv:"Swedish",fi:"Finnish",en:"English"}[effLang(have)]||"":"");
-    const what=voc?"This audio is the isolated lead vocal of a song (music removed).":"This audio is a song.";
-    const prompt=have
-      ?what+" Here are the exact lyrics, one line per row:\n"+have.map((t,i)=>(i+1)+". "+t).join("\n")+"\n\nFor EVERY numbered line, give the time in seconds (from the start of the audio, 0.1 s precision) when the singer starts singing that line, and when it ends. Keep the lines in order, keep the text exactly as given, do not skip or merge lines. If a line is repeated in the song but listed once, use its first occurrence. Answer with JSON only: {\"language\":\"<iso code>\",\"lines\":[{\"n\":1,\"text\":\"...\",\"start\":12.3,\"end\":15.0}]}"
-      :what+" Transcribe the sung lyrics exactly as sung"+(lang?" (the language is "+lang+")":"")+", in the original language. Do not translate, do not correct grammar, do not invent words you cannot hear. Split into short lyric lines like on a lyrics sheet (about 3–9 words each). Include repeated choruses every time they are sung. For each line give start and end time in seconds from the start of the audio with 0.1 s precision. Answer with JSON only: {\"language\":\"<iso code>\",\"lines\":[{\"text\":\"...\",\"start\":12.3,\"end\":15.0}]}";
-    let up=0,t0=0,got=0,lastT=0;const exp=have?have.length:Math.max(12,Math.round(buf.duration/5));
-    const tick=setInterval(()=>{if(up<1)jobShow(10+up*20,"✨ Skickar sången till Gemini… "+Math.round(up*100)+" %",mb+" MB",true);
-      else{if(!t0)t0=Date.now();const s=Math.round((Date.now()-t0)/1000);
-        if(got)jobShow(Math.min(96,40+got/exp*55),"✨ Gemini skriver… "+got+" rader",(lastT?"framme vid "+fmt(lastT)+" av "+fmt(buf.duration)+" · ":"")+s+" s",true);
-        else jobShow(Math.min(40,30+s*.15),"✨ Gemini lyssnar på sången… "+s+" s","Första raderna brukar komma inom 30 sekunder",true);}},400);
-    let tx;
-    try{tx=await gemCall({contents:[{parts:[{inline_data:{mime_type:mime,data}},{text:prompt}]}],generationConfig:{temperature:0,responseMimeType:"application/json"}},ctl.signal,p=>{up=p;},t=>{
-      const m=t.match(/"start"\s*:\s*([\d.]+)/g);got=m?m.length:0;if(m)lastT=parseFloat(m[m.length-1].split(":")[1])||0;});}
-    finally{clearInterval(tick);}
+    const what=voc?"This clip is the isolated lead vocal of a song (music removed).":"This clip is part of a song.";
+    const jobs=[];for(let t=0;t<dur-1;t+=CH_STEP)jobs.push({a:t,b:Math.min(dur,t+CH_STEP)});
+    /* klipp utan sång hoppas över — ingen idé att skicka tystnad */
+    const loud=(a,b)=>{let s=0,n=0;for(let i=Math.floor(a*16000);i<Math.min(x16.length,b*16000);i+=40){s+=x16[i]*x16[i];n++;}return n?Math.sqrt(s/n):0;};
+    const lvl=jobs.map(j=>loud(j.a,j.b)),ref=Math.max(...lvl);
+    jobs.forEach((j,k)=>{j.skip=voc&&lvl[k]<ref*.06;});
+    const todo=jobs.filter(j=>!j.skip);let done=0,lines=0;
+    const show=()=>jobShow(8+done/todo.length*86,"✨ Gemini lyssnar… "+done+" av "+todo.length+" bitar",lines?lines+" rader hittills":"Varje bit tar några sekunder",true);
+    show();
+    const res=[];
+    const work=async j=>{
+      const c0=Math.max(0,j.a-CH_PRE),c1=Math.min(dur,j.b+CH_POST),off=j.a-c0,win=j.b-j.a;
+      const clip=x16.subarray(Math.floor(c0*16000),Math.floor(c1*16000));
+      const rule="Times are in seconds from the start of THIS clip (0.1 s precision). Only include lines that START between "+off.toFixed(1)+" s and "+(off+win).toFixed(1)+" s in this clip; skip lines that start earlier or later (they are handled in other clips).";
+      const prompt=have
+        ?what+(lang?" Language: "+lang+".":"")+" The full lyrics of the song, numbered:\n"+have.map((t,i)=>(i+1)+". "+t).join("\n")+"\n\nFind which of these lines are sung in this clip and when each one starts and ends. "+rule+" Use the line numbers above, keep their text exactly, never invent lines. If nothing is sung, return an empty list. JSON only: {\"lines\":[{\"n\":3,\"start\":4.2,\"end\":7.9}]}"
+        :what+" Transcribe the sung lyrics exactly as sung"+(lang?" (language: "+lang+")":"")+", in the original language. Do not translate, do not invent words you cannot hear. Split into short lyric lines like on a lyrics sheet (3–9 words). "+rule+" If nothing is sung, return an empty list. JSON only: {\"language\":\"<iso code>\",\"lines\":[{\"text\":\"...\",\"start\":4.2,\"end\":7.9}]}";
+      for(let tr=0;;tr++){
+        try{
+          const tx=await gemOne(clip,prompt,ctl.signal);if(mySong!==songId)return;
+          let o;try{o=JSON.parse(tx.replace(/^```(?:json)?/i,"").replace(/```\s*$/,""));}catch(e){const s=tx.indexOf("{"),f=tx.lastIndexOf("}");o=s>=0?JSON.parse(tx.slice(s,f+1)):{lines:[]};}
+          if(o.language)res.lang=o.language;
+          (o.lines||[]).forEach(x=>{const s=+x.start;if(!isFinite(s)||s<off-1||s>off+win+1)return;
+            res.push({n:x.n!=null?+x.n:null,t:x.text!=null?String(x.text).trim():null,s:c0+s,e:x.end!=null&&isFinite(+x.end)&&+x.end>s?+x.end-s:null});lines++;});
+          done++;show();return;
+        }catch(e){
+          if(ctl.signal.aborted||!e.retry||tr>=3)throw e;
+          jobShow(8+done/todo.length*86,"✨ "+e.message+" — provar igen…",e.wait?"Väntar en stund":"",true);
+          await new Promise(r=>setTimeout(r,e.wait?20000:3000*(tr+1)));
+        }
+      }
+    };
+    let q=0;const lanes=[0,1,2].map(async()=>{while(q<todo.length){const j=todo[q++];await work(j);}});
+    await Promise.all(lanes);
     if(mySong!==songId)return;
-    jobShow(90,"✨ Lägger in texten…","",true);
-    const g=gemParse(tx);if(!g.lines.length)throw new Error("Gemini hörde ingen sång");
+    jobShow(96,"✨ Lägger in texten…","",true);
     let out;
     if(have){
-      out=have.map((t,i)=>{const m=g.lines.find(x=>x.n===i+1)||g.lines[i];const o={t,s:m&&isFinite(m.s)?m.s:NaN};if(m&&m.e!=null&&m.e>m.s)o.e=+(m.e-m.s).toFixed(2);return o;});
-      for(let i=0;i<out.length;i++)if(!isFinite(out[i].s))out[i].s=i?out[i-1].s+2:0;
-    }else out=g.lines.map(x=>{const o={t:x.t,s:x.s};if(x.e!=null&&x.e>x.s)o.e=+(x.e-x.s).toFixed(2);return o;});
-    out.sort((a,b)=>a.s-b.s);
-    /* finslipa: dra varje radstart till närmaste ställe där sången faktiskt börjar */
-    let snapped=0;
-    try{const c=analyzed?synData():null;if(c&&c.ons.length)out.forEach(o=>{let best=null,bd=.9;for(const t of c.ons){const d=Math.abs(t-o.s);if(d<bd){bd=d;best=t;}}if(best!=null){o.s=+best.toFixed(2);snapped++;}});}catch(e){}
-    for(let i=0;i<out.length;i++){const o=out[i];o.s=+o.s.toFixed(2);const nx=out[i+1];if(o.e!=null&&nx&&o.s+o.e>nx.s)delete o.e;if(o.e!=null&&nx&&nx.s-(o.s+o.e)>=2.5)o.brk=1;}
-    lyrics=out;lyrOffset=0;rec.lyrState="synced";rec.lyrInfo=(have?"lagd i takt":"skriven")+" av Gemini"+(g.lang?" ("+langName(g.lang)+")":"");rec.wordsTried=false;
-    if(g.lang&&!have)rec.lang=g.lang;
+      /* välj för varje rad en tid som kommer efter förra radens (refränger kan dyka upp flera gånger) */
+      const cand=have.map(()=>[]);res.forEach(r=>{if(r.n>=1&&r.n<=have.length)cand[r.n-1].push(r);});cand.forEach(c=>c.sort((x,y)=>x.s-y.s));
+      let prev=-1;out=have.map((t,i)=>{const c=cand[i].find(x=>x.s>prev+.3);const o={t,s:NaN};if(c){o.s=c.s;if(c.e)o.e=+c.e.toFixed(2);prev=c.s;}return o;});
+      const known=out.filter(o=>isFinite(o.s)).length;
+      if(known<Math.max(1,have.length*.3))throw new Error("Gemini hittade bara "+known+" av "+have.length+" rader i sången. Är det rätt text till låten?");
+      for(let i=0;i<out.length;i++)if(!isFinite(out[i].s)){let a=i-1,b=i+1;while(b<out.length&&!isFinite(out[b].s))b++;
+        const s0=a>=0?out[a].s:0,s1=b<out.length?out[b].s:dur;for(let k=i;k<b;k++)out[k].s=s0+(s1-s0)*(k-a)/(b-a);i=b-1;}
+    }else{
+      out=res.filter(r=>r.t).sort((x,y)=>x.s-y.s).map(r=>{const o={t:r.t,s:r.s};if(r.e)o.e=+r.e.toFixed(2);return o;});
+      out=out.filter((o,i)=>!(i&&o.t===out[i-1].t&&o.s-out[i-1].s<1.5));         /* dubletter vid klippkanter */
+      if(!out.length)throw new Error("Gemini hörde ingen sång");
+    }
+    out.sort((x,y)=>x.s-y.s);
+    try{const c=analyzed?synData():null;if(c&&c.ons.length)out.forEach(o=>{let best=null,bd=.7;for(const t of c.ons){const d=Math.abs(t-o.s);if(d<bd){bd=d;best=t;}}if(best!=null)o.s=best;});}catch(e){}
+    for(let i=0;i<out.length;i++){const o=out[i];o.s=+Math.max(0,o.s).toFixed(2);const nx=out[i+1];if(o.e!=null&&nx&&o.s+o.e>nx.s)delete o.e;if(o.e!=null&&nx&&nx.s-(o.s+o.e)>=2.5)o.brk=1;}
+    lyrics=out;lyrOffset=0;rec.lyrState="synced";rec.lyrInfo=(have?"lagd i takt":"skriven")+" av Gemini"+(res.lang?" ("+langName(res.lang)+")":"");rec.wordsTried=false;
+    if(res.lang&&!have)rec.lang=res.lang;
     lyricsChanged();toast(have?"Gemini lade "+out.length+" rader i takt ✓":"Gemini skrev "+out.length+" rader ✓ — fel ord? Tryck på raden","s");
-  }catch(e){if(mySong===songId&&e.name!=="AbortError")toast(e.message||String(e),"e");}
-  finally{if(fg===my)fg=null;if(mySong===songId){syncBusy=false;jobHide();lyrStatus();renderLib();gemUI();}}
+  }catch(e){if(mySong===songId&&e.name!=="AbortError"&&!ctl.signal.aborted)toast(e.message||String(e),"e");}
+  finally{ctl.abort();if(fg===my)fg=null;if(mySong===songId){syncBusy=false;jobHide();lyrStatus();renderLib();gemUI();}}
 }
 $("bGem").onclick=()=>gemRun();
 setTimeout(()=>{try{gemUI();}catch(e){}},0);
