@@ -4115,6 +4115,7 @@ async function gemCall(body,signal,onUp,onText){
       if(r.status===400&&/API key|api_key|credential/i.test(raw))throw new Error("Nyckeln fungerar inte. Kolla att du kopierat hela.");
       if(r.status===401||r.status===403)throw new Error("Nyckeln saknar behörighet ("+r.status+").");
       if(r.status===429)throw new Error("Gratiskvoten är slut för stunden. Vänta en minut och försök igen.");
+      if(r.status===400&&/schema/i.test(raw)&&body.generationConfig.responseSchema){delete body.generationConfig.responseSchema;plan.splice(plan.indexOf(plan.find(p=>p[0]===m&&p[1]===th))+1,0,[m,th]);continue;}
       if(r.status===400&&/think/i.test(raw))continue;           /* modellen godtar inte den tänk-inställningen: prova nästa */
       break;                                                   /* 404 m.m.: prova nästa modell */
     }
@@ -4127,12 +4128,30 @@ function gemParse(tx){
   const o=JSON.parse(s);const L=(o.lines||[]).map(x=>({t:String(x.text||"").trim(),s:+x.start,e:x.end!=null?+x.end:null})).filter(x=>x.t&&isFinite(x.s));
   return{lang:o.language||"",lines:L};
 }
+/* tål små fel i svaret (t.ex. ett saknat citattecken) — plockar ut varje rad för sig */
+function gemLoose(tx){
+  const s0=String(tx).replace(/^\s*```(?:json)?/i,"").replace(/```\s*$/,"").trim();
+  try{const o=JSON.parse(s0);if(o&&Array.isArray(o.lines))return o;}catch(e){}
+  try{const i=s0.indexOf("{"),j=s0.lastIndexOf("}");const o=JSON.parse(s0.slice(i,j+1));if(o&&Array.isArray(o.lines))return o;}catch(e){}
+  const body=s0.slice(Math.max(0,s0.indexOf("[")));const out=[];
+  body.split("}").forEach(seg=>{
+    const st=seg.match(/"?start"?\s*:\s*"?(-?[\d.]+)/);if(!st)return;
+    const o={start:+st[1]};
+    const en=seg.match(/"?end"?\s*:\s*"?(-?[\d.]+)/);if(en)o.end=+en[1];
+    const n=seg.match(/"?n"?\s*:\s*"?(\d+)/);if(n)o.n=+n[1];
+    const t=seg.match(/"?text"?\s*:\s*"?([\s\S]*?)"?\s*,\s*"?(?:start|end|n)"?\s*:/);if(t)o.text=t[1].replace(/\\"/g,'"').trim();
+    out.push(o);
+  });
+  const lg=s0.match(/"?language"?\s*:\s*"?([a-z]{2,3})/i);
+  return out.length||/"?lines"?\s*:\s*\[\s*\]/.test(s0)?{language:lg?lg[1]:"",lines:out}:null;
+}
+const GEM_SCHEMA={type:"OBJECT",properties:{language:{type:"STRING"},lines:{type:"ARRAY",items:{type:"OBJECT",properties:{n:{type:"INTEGER"},text:{type:"STRING"},start:{type:"NUMBER"},end:{type:"NUMBER"}},required:["start"]}}},required:["lines"]};
 /* ett kort klipp i taget (ca 40 s): Gemini svarar på några sekunder, tiderna blir exaktare
    och en bit som strular provas om utan att allt annat görs om */
 const CH_STEP=40,CH_PRE=3,CH_POST=5;let gemOK=null;
 async function gemOne(clip,prompt,signal){
   const body={contents:[{parts:[{inline_data:{mime_type:"audio/wav",data:b64(wav16(clip,16000))}},{text:prompt}]}],
-    generationConfig:{temperature:0,responseMimeType:"application/json",maxOutputTokens:4096}};
+    generationConfig:{temperature:0,responseMimeType:"application/json",responseSchema:GEM_SCHEMA,maxOutputTokens:4096}};
   let last="";
   const plan=gemOK?[[gemOK.m,gemOK.th]]:[];GEM_MODELS.forEach(m=>GEM_THINK.forEach(th=>plan.push([m,th])));
   let skipM=null,q429=false;
@@ -4155,6 +4174,7 @@ async function gemOne(clip,prompt,signal){
       if(r.status===429){q429=true;let msg=raw;try{msg=JSON.parse(raw).error.message;}catch(e){}last="429 "+String(msg).slice(0,120);gemOK=gemOK&&gemOK.m===m?null:gemOK;skipM=m;continue;}   /* kvoten slut för den modellen: prova nästa */
       if(r.status>=500){const er=new Error("Google hade problem ("+r.status+")");er.retry=true;throw er;}
       if(gemOK&&gemOK.m===m&&gemOK.th===th)gemOK=null;
+      if(r.status===400&&/schema/i.test(raw)&&body.generationConfig.responseSchema){delete body.generationConfig.responseSchema;plan.splice(plan.indexOf(plan.find(p=>p[0]===m&&p[1]===th))+1,0,[m,th]);continue;}
       if(r.status===400&&/think/i.test(raw))continue;
       if(r.status===404){gemHint(raw);const h=GEM_MODELS[0];if(!plan.some(p=>p[0]===h))GEM_THINK.forEach(t=>plan.push([h,t]));}
       skipM=m;                                                   /* 404 m.m.: nästa modell */
@@ -4182,7 +4202,7 @@ async function gemRun(){
     const loud=(a,b)=>{let s=0,n=0;for(let i=Math.floor(a*16000);i<Math.min(x16.length,b*16000);i+=40){s+=x16[i]*x16[i];n++;}return n?Math.sqrt(s/n):0;};
     const lvl=jobs.map(j=>loud(j.a,j.b)),ref=Math.max(...lvl);
     jobs.forEach((j,k)=>{j.skip=voc&&lvl[k]<ref*.06;});
-    const todo=jobs.filter(j=>!j.skip);let done=0,lines=0;
+    const todo=jobs.filter(j=>!j.skip);let done=0,lines=0,skipped=0;
     const T0=Date.now();
     const show=()=>{const s=Math.round((Date.now()-T0)/1000);jobShow(8+done/todo.length*86,"✨ Gemini lyssnar… "+done+" av "+todo.length+" bitar · "+s+" s",lines?lines+" rader hittills":s>25?"Inget svar än — tar det över en minut kommer ett felmeddelande":"Varje bit brukar ta 5–15 sekunder",true);};
     show();const tk=setInterval(()=>{if(!retrying)show();},1000);let retrying=false;ctl.signal.addEventListener("abort",()=>clearInterval(tk));
@@ -4197,12 +4217,14 @@ async function gemRun(){
       for(let tr=0;;tr++){
         try{
           const tx=await gemOne(clip,prompt,ctl.signal);if(mySong!==songId)return;
-          let o;try{o=JSON.parse(tx.replace(/^```(?:json)?/i,"").replace(/```\s*$/,""));}catch(e){const s=tx.indexOf("{"),f=tx.lastIndexOf("}");o=s>=0?JSON.parse(tx.slice(s,f+1)):{lines:[]};}
+          let o=gemLoose(tx);
+          if(!o){const er=new Error("Gemini gav ett trasigt svar");er.retry=true;er.broken=true;throw er;}
           if(o.language)res.lang=o.language;
           (o.lines||[]).forEach(x=>{const s=+x.start;if(!isFinite(s)||s<off-1||s>off+win+1)return;
             res.push({n:x.n!=null?+x.n:null,t:x.text!=null?String(x.text).trim():null,s:c0+s,e:x.end!=null&&isFinite(+x.end)&&+x.end>s?+x.end-s:null});lines++;});
           done++;show();return;
         }catch(e){
+          if(e.broken&&tr>=2){skipped++;done++;show();return;}            /* en bit som inte blir rätt hoppas över — resten används */
           if(e.quota&&tr>=1)throw new Error("Googles gratiskvot för din nyckel är slut. Den fylls på efter en stund (per minut) eller vid 09:00 nästa dag (per dag). Mer kvot: koppla betalning i Google AI Studio — en låt kostar under 10 öre.");
           if(ctl.signal.aborted||!e.retry||tr>=(e.timeout?1:3))throw e;
           retrying=true;jobShow(8+done/todo.length*86,"✨ "+e.message+" — provar igen…",e.wait?"Väntar en stund":"",true);
@@ -4233,7 +4255,7 @@ async function gemRun(){
     for(let i=0;i<out.length;i++){const o=out[i];o.s=+Math.max(0,o.s).toFixed(2);const nx=out[i+1];if(o.e!=null&&nx&&o.s+o.e>nx.s)delete o.e;if(o.e!=null&&nx&&nx.s-(o.s+o.e)>=2.5)o.brk=1;}
     lyrics=out;lyrOffset=0;rec.lyrState="synced";rec.lyrInfo=(have?"lagd i takt":"skriven")+" av Gemini"+(res.lang?" ("+langName(res.lang)+")":"");rec.wordsTried=false;
     if(res.lang&&!have)rec.lang=res.lang;
-    lyricsChanged();toast(have?"Gemini lade "+out.length+" rader i takt ✓":"Gemini skrev "+out.length+" rader ✓ — fel ord? Tryck på raden","s");
+    lyricsChanged();toast((have?"Gemini lade "+out.length+" rader i takt ✓":"Gemini skrev "+out.length+" rader ✓ — fel ord? Tryck på raden")+(skipped?" ("+skipped+" bit"+(skipped>1?"ar":"")+" gick inte att läsa)":""),"s");
   }catch(e){if(mySong===songId&&e.name!=="AbortError"&&!ctl.signal.aborted)toast(e.message||String(e),"e");}
   finally{ctl.abort();if(fg===my)fg=null;if(mySong===songId){syncBusy=false;jobHide();lyrStatus();renderLib();gemUI();}}
 }
