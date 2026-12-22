@@ -141,3 +141,7 @@ html.v2 #toast{bottom:auto;top:calc(var(--st) + 56px);font-family:var(--f);font-
 @media(prefers-reduced-motion:reduce){#v2 *,#v2 *::before{animation:none!important;transition:none!important}}
 #v2:not(.song) #vDock::before{display:none}
 html.v2 .v2inst:has(#bInstall[hidden]){display:none}
+.fixVox{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600}.fixVox span{flex:1}
+.fixVox button{min-height:44px;padding:0 14px;border-radius:22px;background:var(--fld);font-size:15px;font-weight:600}
+.fixVox button[aria-pressed=true]{background:var(--acc2);color:var(--on2)}
+#vArk small{width:max-content;max-width:100%;min-height:24px;padding-right:18px}

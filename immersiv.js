@@ -6,6 +6,7 @@ const G=i=>document.getElementById(i),root=document.documentElement,mix2=(a,b,t)
 const still=matchMedia("(prefers-reduced-motion:reduce)").matches;
 const ST=[["lead","Huvudsång"],["kor","Kör"],["inst","Musik"]],SN=Object.fromEntries(ST),ORD=["kor","lead","inst"];
 const LOOK=[["rost","Rösterna"],["ark","Textarket"],["band","Banden"]];
+const DUO=["Ta bort mannens röst, behåll kvinnans","Ta bort kvinnans röst, behåll mannens"];
 const CHIPS=["Ta bort huvudsången, behåll kören","Jag tar refrängen, originalet tar versen","Varannan rad är min","Lämna rösten svagt som stöd","Sänk två tonsteg och ta det lugnare","Återställ allt"];
 const svg=p=>`<svg viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`,IP=svg('<path d="M8 5v14l11-7z"/>'),IS=svg('<path d="M7 5h4v14H7zM13 5h4v14h-4z"/>');
 const el=document.createElement("div");el.id="v2";
@@ -74,6 +75,25 @@ const span=l=>l.ws.map(w=>{const x=document.createElement("span");x.className="w
 function paint(l,els,tt){const r=tt-l.s,n=l.ws.length;for(let j=0;j<n&&j<els.length;j++){const a=l.st[j],b=j+1<n?l.st[j+1]:l.end,p=cl((r-a)/Math.max(.1,(b-a)*.9));const v=100-100*p;if(els[j]._v!==v){els[j]._v=v;els[j].style.backgroundPosition=v+"% 0";}}}
 const who=i=>{const p=cur.plan;return p.lead[i]>.4?"orig":split()&&chor(i)&&p.kor[i]>.4?"kor":"du";};
 const WT={orig:"Originalet",du:"Du",kor:"Du och kören"};
+/* ── man eller kvinna, per rad: "m", "k", "b" (båda) eller "" (vet inte) ── */
+let SEX=[],KSEX=[];const GN={m:"Mannen",k:"Kvinnan",b:"Båda"};
+V2.segs=()=>LN.map(l=>[l.s+lyrOffset-.05,l.s+lyrOffset+Math.max(.8,Math.min(12,l.end))]);
+V2.voxKey=()=>(split()?"2|":"1|")+LN.map(l=>Math.round((l.s+lyrOffset)*4)).join();
+const secSex=s=>{if(!s)return"";const x=s.toLowerCase(),k=/female|woman|girl|kvinn|tjej/.test(x),m=/(^|[^e])male|(^|[^o])\bman\b|\bboy|\bmen\b|mans?röst|kille/.test(x);return/both|duet|båda|together|tillsammans/.test(x)||(k&&m)?"b":k?"k":m?"m":"";};
+function sexes(){
+  const v=cur&&cur.vox,ok=v&&v.lead&&v.lead.length===LN.length,fx=cur&&cur.voxFix||[],sec=cur&&cur.sec&&cur.sec.length===LN.length?cur.sec:[];
+  const g=x=>x==null?"":x<-.8?"m":x>.8?"k":"?";
+  SEX=LN.map((_,i)=>ok?g(v.lead[i]):"");KSEX=LN.map((_,i)=>ok&&v.kor?g(v.kor[i]).replace("?",""):"");
+  /* osäkra rader följer grannen i samma del */
+  SEX=SEX.map((x,i)=>{if(x&&x!=="?")return x;if(!ok)return"";for(let d=1;d<4;d++)for(const j of[i-d,i+d])if(SEX[j]&&SEX[j]!=="?"&&sec[j]===sec[i])return SEX[j];return"";});
+  /* enstaka avvikande rader är oftast felhörda: kräv minst två rader och 15 % för att kalla det duett */
+  if(ok){const m=SEX.filter(x=>x==="m").length,k=SEX.filter(x=>x==="k").length,lo=Math.min(m,k);if(lo&&lo<Math.max(2,LN.length*.15)){const w=m>k?"m":"k";SEX=SEX.map(x=>x?w:x);}}
+  SEX=SEX.map((x,i)=>fx[i]||secSex(sec[i])||x);
+}
+const duet=()=>SEX.some(x=>x==="m"||x==="b")&&SEX.some(x=>x==="k"||x==="b");
+const lab=i=>{const w=who(i),d=duet();return w==="orig"?(d&&GN[SEX[i]]||WT.orig):d&&SEX[i]&&SEX[i]!=="b"?WT[w]+", "+(SEX[i]==="m"?"mannens":"kvinnans")+" rad":WT[w];};
+V2.fix=i=>{sexes();$("fixVox").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.g===SEX[i]));};
+let voxT=0;function hear(){clearTimeout(voxT);voxT=setTimeout(()=>{if(cur&&!playing&&!fgBusy()&&cur.lyrState==="synced"&&ai.state==="done"&&!cur.instr&&!(cur.vox&&cur.vox.key===V2.voxKey())&&Date.now()>(hear.wait||0))hearVoices(false).then(ok=>{if(!ok)hear.wait=Date.now()+120000;});},4000);}
 let rows=[];
 function ark(){
   const A=G("vArk");A.textContent="";rows=[];const sec=cur&&cur.sec&&cur.sec.length===LN.length?cur.sec:null;let last=null;
@@ -82,9 +102,9 @@ function ark(){
     const b=document.createElement("button");b.type="button";b.dataset.i=i;b.append(...span(l),document.createElement("small"));A.append(b);rows.push(b);
   });rowsUI();
 }
-function rowsUI(){if(cur&&plan())rows.forEach((b,i)=>{const w=who(i);if(b.dataset.w!==w){b.dataset.w=w;b.lastChild.textContent=WT[w];}});}
+function rowsUI(){if(cur&&plan())rows.forEach((b,i)=>{const w=who(i);b.dataset.w=w;const t=lab(i);if(b.lastChild.textContent!==t)b.lastChild.textContent=t;});}
 let arkKey="";
-V2.changed=()=>{build();if(cur)plan();const k=(cur?cur.id:"")+"|"+(cur&&cur.sec||"")+"|"+LN.map(l=>l.t).join("\n");if(k!==arkKey){arkKey=k;ark();}else rowsUI();shown="";V2.song();labels(true);};
+V2.changed=()=>{build();if(cur)plan();sexes();hear();const k=(cur?cur.id:"")+"|"+(cur&&cur.sec||"")+"|"+LN.map(l=>l.t).join("\n");if(k!==arkKey){arkKey=k;ark();}else rowsUI();shown="";V2.song();labels(true);chips();};
 V2.song=()=>{
   const has=!!cur;el.classList.toggle("song",has);el.classList.toggle("has",has&&LN.length>0);
   G("vEmpty").hidden=has;G("vNow").hidden=!has;if(!has&&singing)sing(false);
@@ -107,7 +127,7 @@ function idle(){
   if(ai.state==="fail")put("Sången kunde inte tas bort helt.",ai.err,"Försök igen",()=>$("bAiRun").click());
   else if(!stereo)put("Låten är i mono.","Då går det inte att ta bort sången.");
   else if(ai.state==="done"&&!lyrics.length)put("Sången är borta.","Lägg in texten så kan du sjunga med.");
-  else if(ai.state==="done")put("Säg hur du vill ha låten.",{rost:"Eller tryck på en röst för att ta bort den.",ark:"Eller tryck på en rad för att byta vem som sjunger den.",band:"Eller dra ett band i sidled."}[con]);
+  else if(ai.state==="done")put("Säg hur du vill ha låten.",{rost:"Eller tryck på en röst för att ta bort den.",ark:"Eller tryck på en rad för att byta. Tryck på namnet under för att rätta.",band:"Eller dra ett band i sidled."}[con]);
   else put("Förbereder låten.");
 }
 function dockH(){const h=G("vDock").offsetHeight;if(h!==dockH.v){dockH.v=h;el.style.setProperty("--dh",h+"px");layout();}}
@@ -117,10 +137,10 @@ let layout=()=>{};
 const ask=t=>`Du är mixhjärnan i en karaokeapp. Användaren beskriver på svenska hur låten ska bli. Översätt till ändringar i mixen.
 Spår: lead=huvudsång (originalsångaren), kor=kör och stämmor, inst=all musik i ett enda spår (enskilda instrument kan INTE styras).
 Låtens rader (nummer: del: text):
-${LN.map((l,i)=>i+": "+(cur.sec&&cur.sec.length===LN.length&&cur.sec[i]||(l.rep?"upprepas, troligen refräng":"-"))+": "+l.t).join("\n")||"0: hela låten, ingen text finns"}
+${LN.map((l,i)=>i+": "+(cur.sec&&cur.sec.length===LN.length&&cur.sec[i]||(l.rep?"upprepas, troligen refräng":"-"))+(SEX[i]?" ["+{m:"man",k:"kvinna",b:"man och kvinna"}[SEX[i]]+(KSEX[i]&&split()&&KSEX[i]!==SEX[i]?", kör: "+(KSEX[i]==="m"?"man":"kvinna"):"")+"]":"")+": "+l.t).join("\n")||"0: hela låten, ingen text finns"}
 Nuvarande nivåer 0-100 per rad: ${JSON.stringify(Object.fromEntries(ST.map(([s])=>[s,plan()[s].map(x=>Math.round(x*100))])))}
 Tonart nu: ${semi} halvtoner (tillåtet -12 till 12, ett helt tonsteg = 2). Tempo nu: ${Math.round(tempo*100)} % (50-150).
-Regler: Där användaren själv ska sjunga är lead 0. Där originalet ska sjunga är lead 100. "Rösten", "sången" eller "rösterna" betyder både lead och kor om kören inte nämns för sig. Stöd eller "lite kvar" är 15-25. Ändra bara det som efterfrågas. rader är en lista med radnummer, eller "alla". Återställ betyder alla spår 100, ton 0, tempo 100. Går önskan inte att göra med dessa spår: förklara kort i svar och lämna andringar tom.
+Regler: Där användaren själv ska sjunga är lead 0. Där originalet ska sjunga är lead 100. "Rösten", "sången" eller "rösterna" betyder både lead och kor om kören inte nämns för sig. Stöd eller "lite kvar" är 15-25. Inom hakparentes står vem som hörs sjunga raden. "Ta bort mannen" betyder lead 0 på mannens rader och lead 100 på kvinnans rader, och tvärtom. Står kören som man eller kvinna gäller samma sak för kor på de raderna. Ska användaren sjunga mannens del är det samma sak som att ta bort mannen. Ändra bara det som efterfrågas. rader är en lista med radnummer, eller "alla". Återställ betyder alla spår 100, ton 0, tempo 100. Går önskan inte att göra med dessa spår: förklara kort i svar och lämna andringar tom.
 Svara ENBART med JSON: {"svar":"en kort mening på svenska, du-tilltal, om vad som nu gäller","andringar":[{"spar":"lead","rader":[0,1],"niva":0}],"ton":null,"tempo":null}
 Användarens önskan: ${JSON.stringify(t)}`;
 function apply(p){
@@ -134,6 +154,15 @@ function local(t){
   t=t.toLowerCase();const all=[...Array(n1()).keys()],ref=LN.length?all.filter(chor):[],ver=all.filter(i=>!ref.includes(i)),A=[],p={andringar:A,ton:null,tempo:null},said=[];
   const add=(spar,rader,niva)=>A.push({spar,rader,niva}),has=r=>r.test(t);
   if(has(/återställ|börja om|som original/)){ST.forEach(([s])=>add(s,all,100));p.ton=0;p.tempo=100;p.svar="Allt är som i originalet igen.";return p;}
+  const mw="(?:man|kill|pojk|herr)\\p{L}*|han|honom",kw="(?:kvinn|tjej|flick|dam)\\p{L}*|hon|henne",cutW="(?:ta bort|utan|bort med|tysta|stäng av|jag (?:sjunger|tar|är|vill sjunga|gör))",near=w=>new RegExp(cutW+"[^,.]*?(?<!\\p{L})(?:"+w+")(?!\\p{L})","u"),only=w=>new RegExp("(?:behåll|bara|låt|spara)[^,.]*?(?<!\\p{L})(?:"+w+")(?!\\p{L})","u");
+  const cm=near(mw).exec(t),ck=near(kw).exec(t),g=cm&&(!ck||cm[0].length<=ck[0].length)?"m":ck?"k":only(mw).test(t)?"k":only(kw).test(t)?"m":"";
+  if(g&&duet()){
+    const o=g==="m"?"k":"m",mine=all.filter(i=>SEX[i]===g),his=all.filter(i=>SEX[i]===o),both=all.filter(i=>SEX[i]==="b");
+    add("lead",mine,0);add("lead",his,100);add("lead",both,split()?0:100);
+    if(split()){add("kor",all.filter(i=>KSEX[i]===g),0);add("kor",all.filter(i=>KSEX[i]===o),100);}
+    p.svar=(g==="m"?"Mannens":"Kvinnans")+" rader är dina. "+(o==="m"?"Mannen":"Kvinnan")+" sjunger resten.";return p;
+  }
+  if(g){p.svar=SEX.some(Boolean)?"Jag hör bara "+(SEX.includes("k")?"en kvinna":"en man")+" i den här låten. Är det fel, rätta raden genom att trycka på den.":LN.length?"Jag vet inte vem som sjunger raderna än.":"Lägg in texten först, så hör jag vem som sjunger varje rad.";return p;}
   const wantRef=has(/refräng/)&&!has(/vers/),noRef=has(/refräng/)&&!ref.length;
   if(noRef){p.svar="Jag vet inte vilka rader som är refräng. Klistra in texten med rubriker som [Chorus], eller välj rader i Textarket.";return p;}
   const where=wantRef?ref:has(/vers/)&&!has(/refräng/)?ver:all;
@@ -156,6 +185,7 @@ async function wish(t){
   t=t.trim();if(!t||busy||!cur)return;
   if(!analyzed){say("Vänta några sekunder, låten delas upp.");return;}
   G("vQ").value="";G("vQ").blur();busy=true;el.classList.add("think");put("Tolkar …","”"+t+"”");const id=cur.id;
+  if(/(?<!\p{L})(man(nen|s|nens)?|mansröst\p{L}*|kill\p{L}*|kvinn\p{L}*|tjej\p{L}*|han|hon|honom|henne)(?!\p{L})/iu.test(t)&&LN.length&&!(cur.vox&&cur.vox.key===V2.voxKey())&&ai.state==="done"){put("Lyssnar efter vem som sjunger …","”"+t+"”");for(let i=0;voxBusy&&i<200;i++)await sleep(300);if(cur&&cur.id===id)await hearVoices(true);if(!cur||cur.id!==id){busy=false;el.classList.remove("think");idle();return;}}
   let p=null,src="";
   if(gemKey){
     const c=new AbortController(),k=setTimeout(()=>c.abort(),30000);
@@ -183,7 +213,8 @@ if(SR){const m=G("vMic");m.hidden=false;let r=null;
 function look(c){con=c;LS.set("ks_look",c);root.dataset.c=c;document.querySelectorAll(".looks button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.c===c));follow=true;shown="";msg=null;const m=document.querySelector('meta[name="theme-color"]');if(m)m.content={rost:"#120a10",ark:"#d8412a",band:"#062a2e"}[c];idle();layout();}
 function sing(on){singing=on;el.classList.toggle("sing",on);G("vSing").textContent=on?"Klar":"Sjung";follow=true;shown="";
   if(on&&cur&&!playing)togglePlay();dockH();}
-const chips=()=>{G("vChips").hidden=LS.get("ks_wished",false)&&document.activeElement!==G("vQ");dockH();};
+const chips=()=>{const d=!!cur&&duet(),C=G("vChips");if(chips.d!==d){chips.d=d;C.textContent="";(d?[...DUO,...CHIPS]:CHIPS).forEach(c=>{const b=document.createElement("button");b.type="button";b.textContent=c;C.append(b);});C.scrollLeft=0;}
+  C.hidden=LS.get("ks_wished",false)&&!d&&document.activeElement!==G("vQ");dockH();};
 G("vChips").onpointerdown=e=>e.preventDefault();
 G("vChips").onclick=e=>{const b=e.target.closest("button");if(b)wish(b.textContent);};
 G("vQ").onfocus=chips;G("vQ").onblur=()=>setTimeout(chips,150);
@@ -204,8 +235,9 @@ let rd=false;G("vRows").addEventListener("pointerdown",()=>rd=false);
 G("vRows").oninput=e=>{if(!cur)return;const s=e.target.parentNode.dataset.s;if(!rd){push();rd=true;}plan()[s].fill(e.target.value/100);applyGains();rowsUI();labels(true);};
 G("vRows").onchange=e=>{rd=false;const s=e.target.parentNode.dataset.s;say(SN[s]+" "+e.target.value+" %");did();};
 let ft=0;["pointerdown","wheel"].forEach(x=>G("vArk").addEventListener(x,()=>{follow=false;clearTimeout(ft);ft=setTimeout(()=>follow=true,5000);},{passive:true}));
-G("vArk").onclick=e=>{const b=e.target.closest("button");if(!b||!cur)return;const i=+b.dataset.i;if(singing){seek(LN[i].s+lyrOffset-.5);follow=true;return;}
+G("vArk").onclick=e=>{const b=e.target.closest("button");if(!b||!cur)return;const i=+b.dataset.i;if(!singing&&e.target.tagName==="SMALL"){openFix(i);return;}if(singing){seek(LN[i].s+lyrOffset-.5);follow=true;return;}
   push();const p=plan();p.lead[i]=p.lead[i]>.4?0:1;say(p.lead[i]?"Originalet sjunger raden.":"Raden är din.");did();};
+$("fixVox").onclick=e=>{const b=e.target.closest("button");if(!b||!cur)return;const a=cur.voxFix&&cur.voxFix.length===LN.length?cur.voxFix:Array(LN.length).fill("");a[fx.i]=b.dataset.g;cur.voxFix=a;saveRec(cur);sexes();rowsUI();shown="";V2.fix(fx.i);chips();};
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&singing)sing(false);});
 if(window.visualViewport)visualViewport.addEventListener("resize",()=>{const v=visualViewport,k=innerHeight-v.height-v.offsetTop;G("vDock").style.transform=k>80&&document.activeElement===G("vQ")?`translateY(${-k}px)`:"";});
 
@@ -235,7 +267,7 @@ function words(t){
   const k=i+(end?"e":"")+cur.id;
   if(k!==shown){shown=k;idx=i;add.hidden=true;
     if(end){G("vL1").textContent=singing?"Snyggt sjunget":"Slut";G("vL2").textContent="";wEls=[];G("vWho").textContent="";}
-    else{wEls=span(L[i]);G("vL1").replaceChildren(...wEls);G("vL2").textContent=L[i+1]?L[i+1].t:"";const w=who(i);G("vLyr").className=w==="orig"?"":"du";G("vWho").textContent=w==="orig"?"Originalet sjunger":w==="kor"?"Du och kören":"Din rad";}
+    else{wEls=span(L[i]);G("vL1").replaceChildren(...wEls);G("vL2").textContent=L[i+1]?L[i+1].t:"";const w=who(i);G("vLyr").className=w==="orig"?"":"du";G("vWho").textContent=w==="orig"?(duet()&&GN[SEX[i]]||"Originalet")+(SEX[i]==="b"&&duet()?" sjunger ihop":" sjunger"):duet()&&SEX[i]&&SEX[i]!=="b"?"Din rad, "+(SEX[i]==="m"?"mannens":"kvinnans"):w==="kor"?"Du och kören":"Din rad";}
     fit();rows.forEach((r,j)=>r.classList.toggle("now",j===i));labels();}
   if(wEls.length)paint(L[i],wEls,tt);
   const dt=up?nx.s-tt:9,D=G("vDots");D.hidden=!(playing&&up&&dt<=3.2);if(!D.hidden)[...D.children].forEach((d,j)=>d.classList.toggle("on",3-Math.ceil(dt)>=j-0&&dt<=3-j));

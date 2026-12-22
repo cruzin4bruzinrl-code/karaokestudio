@@ -1819,6 +1819,7 @@ body.synOn #toast{top:calc(env(safe-area-inset-top,0px) + 60px)!important;z-inde
     <div class="fixCtx" id="fixPrevL"></div>
     <textarea id="fixTa" rows="2" spellcheck="true" autocapitalize="sentences"></textarea>
     <div class="fixCtx" id="fixNextL"></div>
+    <div class="fixVox v2only" id="fixVox"><span>Vem sjunger?</span><button type="button" data-g="m">Man</button><button type="button" data-g="k">Kvinna</button><button type="button" data-g="b">Båda</button></div>
     <div class="fixRow">
       <button id="fixPrev" aria-label="Förra raden">◀ Förra</button>
       <button id="fixPlay">▶ Lyssna</button>
@@ -1908,7 +1909,7 @@ let _lp=-1;
 function prog(id,p,label){p=Math.round(p);if(p===_lp)return;_lp=p;self.postMessage({type:"progress",id,p,label});}
 self.onmessage=e=>{
   const m=e.data;_lp=-1;
-  Promise.resolve().then(()=>m.type==="analyze"?analyze(m):m.type==="render"?render(m):m.type==="mdx"?mdx(m):m.type==="asr"?asr(m):m.type==="sync"?syncJob(m):m.type==="words"?wordsJob(m):m.type==="fix"?fixJob(m):null)
+  Promise.resolve().then(()=>m.type==="analyze"?analyze(m):m.type==="render"?render(m):m.type==="mdx"?mdx(m):m.type==="asr"?asr(m):m.type==="sync"?syncJob(m):m.type==="words"?wordsJob(m):m.type==="fix"?fixJob(m):m.type==="vox"?voxJob(m):null)
     .catch(err=>self.postMessage({type:"error",id:m.id,msg:String(err&&err.message||err)}));
 };
 
@@ -2226,6 +2227,32 @@ function pvPair(A,B,r,T,onP){
    Neuralt nät (MDX-Net) som lärt sig känna igen sångröst. Låten delas
    i bitar om ~6 s → spektrogram → nätet plockar ut sången → tillbaka
    till ljud. Musik = original − sång.                                */
+/* ── MAN ELLER KVINNA ── för varje rad: rösten i 16 kHz genom ett litet nät (ECAPA-TDNN).
+   Svaret är ett tal per rad: under noll = man, över noll = kvinna, nära noll = osäkert. */
+async function voxJob(m){
+  if(!self.ort)importScripts(m.ortBase+"ort.webgpu.min.js");
+  const ort=self.ort;ort.env.wasm.wasmPaths=m.ortBase;ort.env.wasm.numThreads=m.threads||1;
+  const sess=await ort.InferenceSession.create(new Uint8Array(m.model),{executionProviders:["wasm"]}),nm=sess.inputNames[0],on=sess.outputNames[0],R=16000,out=[];
+  const tot=m.tracks.length*m.segs.length;let done=0;
+  for(const tr of m.tracks){
+    const x=resample(tr,m.sr,R),res=[];let q=0;for(let i=0;i<x.length;i+=4)q+=x[i]*x[i];const lim=q/(x.length/4)*.06;
+    for(const [a,b] of m.segs){
+      let i0=Math.max(0,Math.floor(a*R)),i1=Math.min(x.length,Math.ceil(b*R));
+      if(i1-i0<R){const c=(i0+i1)>>1;i0=Math.max(0,c-R/2);i1=Math.min(x.length,i0+R);}
+      const W=Math.min(i1-i0,2.6*R|0),H=1.3*R|0;let sm=0,wt=0;
+      for(let p=i0;p<i1;p+=H){
+        const st=Math.max(i0,Math.min(p,i1-W)),y=x.slice(st,st+W);let e=0,pk=1e-4;for(const v of y){e+=v*v;const z=Math.abs(v);if(z>pk)pk=z;}e/=Math.max(1,y.length);
+        if(e>lim&&y.length>=R*.7){for(let i=0;i<y.length;i++)y[i]*=.8/pk;
+          const o=(await sess.run({[nm]:new ort.Tensor("float32",y,[1,y.length])}))[on].data,g=Math.sqrt(e);sm+=Math.max(-6,Math.min(6,o[1]-o[0]))*g;wt+=g;}
+        if(p+W>=i1)break;
+      }
+      res.push(wt?+(sm/wt).toFixed(2):null);self.postMessage({type:"progress",id:m.id,p:Math.round(++done/tot*100)});
+    }
+    out.push(res);
+  }
+  try{await sess.release();}catch(e){}
+  self.postMessage({type:"voxDone",id:m.id,out});
+}
 const F3={};
 function fft3(re,im,inv){                      /* FFT för N = r·2^k, r = 3, 5 eller 15 (6144, 5120, 7680) */
   const N=re.length;let S=F3[N];
@@ -3168,10 +3195,26 @@ async function splitVoices(ask){
     return false;
   }finally{if(fg===my)fg=null;if(mySong===songId){jobHide();V2.changed();}}
 }
+/* vem sjunger varje rad? Resultatet sparas i låten: rec.vox = {key, lead:[tal per rad], kor:[tal per rad]} */
+let voxBusy=false;
+async function hearVoices(ask){
+  const rec=cur;if(!rec||!buf||!analyzed||rec.instr||voxBusy||ai.state!=="done"||!lyrSorted.length||rec.lyrState!=="synced")return false;
+  const mySong=songId,key=V2.voxKey();if(rec.vox&&rec.vox.key===key)return true;
+  voxBusy=true;
+  try{
+    if(!(await okToFetch([VOXM],ask)))throw WIFI();
+    const model=await fetchAsset(VOXM);if(mySong!==songId)return false;
+    const k=baseBufs.kor,mono=b=>monoOf(b.getChannelData(0),b.getChannelData(1)),tracks=k?[mono(baseBufs.lead),mono(k)]:[monoOf(base.voc.L,base.voc.R)];
+    const res=await oneShot({type:"vox",tracks,sr:buf.sampleRate,segs:V2.segs(),model:model.slice(0),threads:isoThreads(),ortBase:ORT_BASE},null,{done:"voxDone",limit:120000}).promise;
+    if(mySong!==songId)return false;
+    rec.vox={key,lead:res.out[0],kor:res.out[1]||null};saveRec(rec);return true;
+  }catch(e){console.warn("röster",e);if(ask&&mySong===songId)V2.say(e.wifi?"Röstmodellen hämtas när du är på wifi.":"Kunde inte höra vem som sjunger: "+(e.message||e));return false;}
+  finally{voxBusy=false;if(mySong===songId)V2.changed();}
+}
 /* gör om allt från originalfilen med den bästa modellen */
 function redoSong(){
   const rec=cur;if(!rec||fgBusy())return;const id=rec.id;
-  rec.hasStems=false;rec.kor="";rec.err="";saveRec(rec,true);hardReset();cur=null;openSong(id);
+  rec.hasStems=false;rec.kor="";rec.vox=null;rec.err="";saveRec(rec,true);hardReset();cur=null;openSong(id);
 }
 function installCached(rec,st){
   const n=st.n,oL=base.orig.L,oR=base.orig.R,vL=new Float32Array(n),vR=new Float32Array(n),iL=new Float32Array(n),iR=new Float32Array(n),k=1/32767;
@@ -3677,6 +3720,8 @@ const UVR=HF+"seanghay/uvr_models/resolve/main/";
 const BEST={file:"Kim_Vocal_2.onnx",dimf:3072,nf:7680,comp:1.009,prim:"voc",size:66759214,min:6e7,urls:[UVR+"Kim_Vocal_2.onnx"]};
 /* delar upp den bortplockade sången i huvudsång och kör */
 const KARA={file:"UVR_MDXNET_KARA_2.onnx",dimf:2048,nf:5120,comp:1,prim:"kor",kara:1,size:52786726,min:5e7,urls:[UVR+"UVR_MDXNET_KARA_2.onnx"]};
+/* hör om det är en man eller kvinna som sjunger */
+const VOXM={file:"voice-gender-q8.onnx",size:16057697,min:1.5e7,urls:[HF+"Alice-Sabrina-Ivy/voice-gender-classifier-onnx-q8-v2/resolve/main/onnx/model_quantized.onnx"]};
 const gpuBad=f=>LS.get("ks_gpu_bad",0)||LS.get("ks_gpu_bad:"+f,0);
 const gpuUse=()=>useGpu&&!!navigator.gpu;
 const WHB=HF+"csukuangfj/sherpa-onnx-whisper-base/resolve/main/";
@@ -3711,7 +3756,7 @@ let prefetching=false;
 async function prefetchModels(){
   if(prefetching||onCell()||navigator.onLine===false)return;
   prefetching=true;
-  try{for(const a of [...(gpuUse()&&!gpuBad(BEST.file)?[BEST]:[MODEL]),WHM.tok,WHM.enc,WHM.dec,KARA]){if(onCell())break;if(!(await isCached(a))){try{await fetchAsset(a);}catch(e){break;}}}}
+  try{for(const a of [...(gpuUse()&&!gpuBad(BEST.file)?[BEST]:[MODEL]),WHM.tok,WHM.enc,WHM.dec,KARA,VOXM]){if(onCell())break;if(!(await isCached(a))){try{await fetchAsset(a);}catch(e){break;}}}}
   finally{prefetching=false;}
 }
 async function fetchAssetRaw(a,onP){
@@ -4349,7 +4394,7 @@ function openFix(i){
   $("fixTa").value=lyrSorted[i].t;$("fixN").textContent="Rad "+(i+1)+" av "+lyrSorted.length;
   $("fixPrevL").textContent=i>0?lyrSorted[i-1].t:"";$("fixNextL").textContent=lyrSorted[i+1]?lyrSorted[i+1].t:"";
   $("fixPrev").disabled=i===0;$("fixNext").disabled=i>=lyrSorted.length-1;
-  $("fix").hidden=false;document.body.classList.add("fixOn");
+  $("fix").hidden=false;document.body.classList.add("fixOn");V2.fix&&V2.fix(i);
 }
 function fixSave(){
   const i=fx.i,l=lyrSorted[i];if(!l)return false;
@@ -4570,7 +4615,7 @@ function useText(tx,src){
     if(l.length){lyrics=l;lyrOffset=0;cur.lyrState="synced";cur.lyrInfo=src||"text med egna tider";lyricsChanged();toast("Text med tider inläst ✓","s");return true;}
   }
   const lines=plainLines(tx);if(!lines.length){toast("Ingen text att använda","e");return false;}
-  {const sec=[];let h="";tx.split(/\r?\n/).forEach(x=>{const m=x.match(/^\s*\[([^\]]+)\]/);if(m)h=m[1].trim();if(x.replace(/^\s*(\[[^\]]*\]\s*)+/,"").trim())sec.push(h);});cur.sec=sec.some(Boolean)?sec:null;}   /* [Verse]/[Chorus] sparas som del av låten */
+  {const sec=[];let h="";tx.split(/\r?\n/).forEach(x=>{const m=x.match(/^\s*\[([^\]]+)\]/);if(m)h=m[1].trim();if(x.replace(/^\s*(\[[^\]]*\]\s*)+/,"").trim())sec.push(h);});cur.sec=sec.some(Boolean)?sec:null;cur.vox=null;cur.voxFix=null;}   /* [Verse]/[Chorus] sparas som del av låten */
   lyrics=spreadLines(lines);lyrOffset=0;cur.lyrState="rough";cur.lyrInfo="";cur.syncTried=false;
   lyricsChanged();
   if(cur.instr){toast(lines.length+" rader — spela och tryck TAP när varje rad ska börja","s");setTimeout(()=>startTapSync(true),500);lyrStatus();return true;}
