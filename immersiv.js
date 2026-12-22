@@ -1,0 +1,379 @@
+"use strict";
+/* KaraokeStudio, nya gränssnittet. Motorn (ljud, AI, text, lagring) ligger i index.html och anropas härifrån.
+   Tre utseenden delar samma logik: Rösterna (3D-gestalter), Textarket (raderna) och Banden (tyg). */
+if(V2.on){
+const G=i=>document.getElementById(i),root=document.documentElement,mix2=(a,b,t)=>a+(b-a)*t,cl=(v,a=0,b=1)=>Math.min(b,Math.max(a,v));
+const still=matchMedia("(prefers-reduced-motion:reduce)").matches;
+const ST=[["lead","Huvudsång"],["kor","Kör"],["inst","Musik"]],SN=Object.fromEntries(ST),ORD=["kor","lead","inst"];
+const LOOK=[["rost","Rösterna"],["ark","Textarket"],["band","Banden"]];
+const CHIPS=["Ta bort huvudsången, behåll kören","Jag tar refrängen, originalet tar versen","Varannan rad är min","Lämna rösten svagt som stöd","Sänk två tonsteg och ta det lugnare","Återställ allt"];
+const svg=p=>`<svg viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`,IP=svg('<path d="M8 5v14l11-7z"/>'),IS=svg('<path d="M7 5h4v14H7zM13 5h4v14h-4z"/>');
+const el=document.createElement("div");el.id="v2";
+el.innerHTML=`<canvas id="gl" aria-hidden="true"></canvas><div id="vArk"></div><div id="vTop"></div>
+<button id="vNow" aria-label="Byt låt"><span></span>${svg('<path d="M6 9l6 6 6-6"/>')}</button>
+<section id="vLyr"><span id="vWho"></span><div id="vL1"></div><div id="vL2"></div><div id="vDots" hidden><i></i><i></i><i></i></div><button id="vAdd" hidden>Lägg in texten</button></section>
+<div id="vTags">${ST.map(([s,n])=>`<button data-s="${s}"><span>${n}</span><small></small></button>`).join("")}</div>
+<div id="vRows">${ORD.map(s=>`<label data-s="${s}"><span>${SN[s]}</span><output></output><input type="range" min="0" max="100" value="100" aria-label="${SN[s]}, nivå"></label>`).join("")}</div>
+<section id="vEmpty"><h1>Vilken låt vill du sjunga?</h1><p>Välj en fil från telefonen. Appen tar bort sången och lägger texten i takt.</p><label>Välj låtar<input type="file" id="vFile" multiple accept="audio/*,video/*,.mp3,.wav,.m4a,.aac,.flac,.ogg,.opus,.mp4,.mov,.webm,.mkv"></label></section>
+<section id="vDock">
+ <div id="vSay" aria-live="polite"><p id="vAns"></p><button id="vAct" hidden></button></div><div id="vJob" hidden><i></i></div>
+ <div id="vChips">${CHIPS.map(c=>`<button type="button">${c}</button>`).join("")}</div>
+ <form id="vF"><input id="vQ" autocomplete="off" enterkeyhint="send" maxlength="400" aria-label="Beskriv vad som ska hända med rösterna" placeholder="Ta bort rösten men behåll …"><button type="button" class="ic" id="vMic" hidden aria-label="Prata in">${svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>')}</button><button class="ic fill" aria-label="Skicka">${svg('<path d="M12 19V5M6 11l6-6 6 6"/>')}</button></form>
+ <div id="vTune"><div><button id="vKd" aria-label="Sänk tonarten">−</button><span id="vKv"></span><button id="vKu" aria-label="Höj tonarten">+</button></div><div><button id="vTd" aria-label="Långsammare">−</button><span id="vTv"></span><button id="vTu" aria-label="Snabbare">+</button></div></div>
+ <div id="vBar"><button class="ic fill" id="vPlay" aria-label="Spela">${IP}</button><input type="range" id="vSeek" min="0" max="1000" step="1" value="0" aria-label="Plats i låten"><time id="vT">0:00</time><button id="vSing">Sjung</button></div>
+ <nav id="vNav"><button data-sh="sh-lib">Låtar</button><button data-sh="sh-text">Text</button><button data-sh="sh-look">Utseende</button><button data-sh="sh-more">Mer</button></nav>
+</section>`;
+document.body.insertBefore(el,document.body.firstChild);
+delete root.dataset.theme;
+
+/* ── mixen: varje spår har en nivå per textrad ── */
+let LN=[],starts=[],con=LS.get("ks_look","rost"),singing=false,follow=true,shown="",hist=[],histId=null;
+if(!LOOK.some(l=>l[0]===con))con="rost";
+const n1=()=>Math.max(1,LN.length);
+const split=()=>!!(baseBufs&&baseBufs.kor);
+function plan(){
+  if(!cur)return null;const n=n1();let p=cur.plan;
+  if(!p)p=cur.plan={lead:Array(n).fill(0),kor:Array(n).fill(0),inst:Array(n).fill(1)};
+  for(const[s]of ST){const a=p[s];if(a.length!==n){const same=a.every(x=>x===a[0]);p[s]=Array.from({length:n},(_,i)=>same?a[0]:(a[i]??a[a.length-1]));}}
+  return p;
+}
+function lineAt(t){let lo=0,hi=starts.length-1,r=0;while(lo<=hi){const m=(lo+hi)>>1;if(starts[m]<=t){r=m;lo=m+1;}else hi=m-1;}return r;}
+const lv=(s,t)=>{const p=cur&&cur.plan;if(!p)return s==="inst"?1:0;const a=p[s];return a[Math.min(a.length-1,lineAt(t+.15))]??1;};
+V2.gain=(ch,t)=>lv(ch==="voc"?"lead":ch==="kor"?"kor":"inst",t);
+/* det som syns: utan uppdelning följer kören huvudsången */
+const see=(s,t)=>s==="kor"?(cur&&cur.kor==="none"?0:split()?lv("kor",t):lv("lead",t)):lv(s,t);
+setInterval(()=>{if(playing&&nodes&&V2.on)applyGains();},45);
+const snap=()=>JSON.stringify({p:plan(),semi,tempo});
+function push(){if(!cur)return;if(histId!==cur.id){hist=[];histId=cur.id;}hist.push(snap());if(hist.length>40)hist.shift();}
+const setKey=v=>{semi=cl(Math.round(v),-12,12);semiKnob.set(semi);liveChange();tune();};
+const setTem=v=>{tempo=cl(Math.round(v*20)/20,.5,1.5);tempoKnob.set(tempo);liveChange();tune();};
+function undo(){const j=hist.pop();if(!j||!cur)return;const o=JSON.parse(j);cur.plan=o.p;if(o.semi!==semi)setKey(o.semi);if(o.tempo!==tempo)setTem(o.tempo);did();say("Ångrat.");}
+function did(){if(cur)saveRec(cur);applyGains();rowsUI();labels(true);shown="";needSplit();}
+/* kören måste räknas fram när huvudsång och kör ska behandlas olika */
+function needSplit(){
+  const p=cur&&cur.plan;if(!p||split()||cur.kor==="none"||!analyzed)return;
+  if(!p.lead.some((x,i)=>Math.abs(x-p.kor[i])>.05&&(x<.5)!==(p.kor[i]<.5)&&p.kor[i]>.05))return;
+  if(!stereo)return;
+  splitVoices(true).then(ok=>{if(ok)say(cur.kor==="none"?"Hittade ingen kör i den här låten.":"Huvudsång och kör är uppdelade.");});
+}
+
+/* ── rader och ordtider ── */
+const chor=i=>{const s=cur&&cur.sec&&cur.sec.length===LN.length?cur.sec[i]:null;if(s)return/chorus|refr|hook|kertos/i.test(s);return LN[i].rep;};
+const secN=s=>{const m=String(s).toLowerCase(),n=(m.match(/\d+/)||[""])[0];const k=[[/pre.?chorus/,"Brygga till refräng"],[/chorus|refr|hook|kertos/,"Refräng"],[/verse|vers/,"Vers"],[/bridge|brygga|stick/,"Stick"],[/intro/,"Intro"],[/outro/,"Outro"]].find(x=>x[0].test(m));return k?k[1]+(n?" "+n:""):String(s);};
+function build(){
+  const norm=t=>t.toLowerCase().replace(/[^\p{L}\p{N} ]/gu,"").trim(),c={};lyrSorted.forEach(l=>{const k=norm(l.t);c[k]=(c[k]||0)+1;});
+  LN=lyrSorted.map((l,i)=>{
+    const ws=(l.t.trim()||"♪").split(/\s+/),nx=lyrSorted[i+1],span=nx?nx.s-l.s:6;let st=l.w,end=l.e;
+    if(!st||st.length!==ws.length){const q=ws.map(sylW),tot=q.reduce((a,b)=>a+b,0),d=Math.min(span,8)*.88;let k=0;st=q.map(x=>{const v=k/tot*d;k+=x;return v;});end=l.brk&&l.e?l.e:d;}
+    if(end==null)end=st[st.length-1]+.6;
+    return{s:l.s,ws,st,end,t:l.t,rep:c[norm(l.t)]>1};
+  });
+  starts=LN.map((l,i)=>i?l.s+lyrOffset-.2:-1e9);
+}
+const span=l=>l.ws.map(w=>{const x=document.createElement("span");x.className="w";x.textContent=w;return x;});
+function paint(l,els,tt){const r=tt-l.s,n=l.ws.length;for(let j=0;j<n&&j<els.length;j++){const a=l.st[j],b=j+1<n?l.st[j+1]:l.end,p=cl((r-a)/Math.max(.1,(b-a)*.9));const v=100-100*p;if(els[j]._v!==v){els[j]._v=v;els[j].style.backgroundPosition=v+"% 0";}}}
+const who=i=>{const p=cur.plan;return p.lead[i]>.4?"orig":split()&&chor(i)&&p.kor[i]>.4?"kor":"du";};
+const WT={orig:"Originalet",du:"Du",kor:"Du och kören"};
+let rows=[];
+function ark(){
+  const A=G("vArk");A.textContent="";rows=[];const sec=cur&&cur.sec&&cur.sec.length===LN.length?cur.sec:null;let last=null;
+  LN.forEach((l,i)=>{
+    if(sec&&sec[i]!==last){last=sec[i];if(last){const h=document.createElement("h2");h.textContent=secN(last);A.append(h);}}
+    const b=document.createElement("button");b.type="button";b.dataset.i=i;b.append(...span(l),document.createElement("small"));A.append(b);rows.push(b);
+  });rowsUI();
+}
+function rowsUI(){if(cur&&plan())rows.forEach((b,i)=>{const w=who(i);if(b.dataset.w!==w){b.dataset.w=w;b.lastChild.textContent=WT[w];}});}
+let arkKey="";
+V2.changed=()=>{build();if(cur)plan();const k=(cur?cur.id:"")+"|"+(cur&&cur.sec||"")+"|"+LN.map(l=>l.t).join("\n");if(k!==arkKey){arkKey=k;ark();}else rowsUI();shown="";V2.song();labels(true);};
+V2.song=()=>{
+  const has=!!cur;el.classList.toggle("song",has);el.classList.toggle("has",has&&LN.length>0);
+  G("vEmpty").hidden=has;G("vNow").hidden=!has;if(!has&&singing)sing(false);
+  if(has)G("vNow").firstChild.textContent=cur.title;
+  tune();idle();dockH();
+};
+function tune(){G("vKv").textContent="Tonart "+(semi>0?"+":semi<0?"−":"")+Math.abs(semi);G("vTv").textContent="Tempo "+Math.round(tempo*100)+" %";}
+
+/* ── vad appen säger ── */
+let job=null,msg=null,busy=false;
+function put(a,b,act,fn){const p=G("vAns");p.textContent=a||"";if(b){const s=document.createElement("span");s.textContent=b;p.append(s);}const x=G("vAct");x.hidden=!act;x.textContent=act||"";x.onclick=fn||null;dockH();}
+const clean=s=>String(s||"").replace(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF]\uFE0F?\s*/gu,"").replace(/…$/,"").trim();
+V2.job=o=>{if(!o){if(job){job=null;G("vJob").hidden=true;idle();}return;}job=Object.assign(job||{},Object.fromEntries(Object.entries(o).filter(e=>e[1]!=null)));if(!busy)idle();};
+function say(a,b){msg={a,b,id:cur&&cur.id};idle();}V2.say=say;
+function idle(){
+  if(busy||!cur)return;
+  if(job){G("vJob").hidden=false;G("vJob").firstChild.style.width=cl(job.p||0,0,100)+"%";put(clean(job.label)+" "+Math.round(job.p||0)+" %",clean(job.sub),job.x?"Avbryt":"",()=>$("jobX").click());return;}
+  G("vJob").hidden=true;
+  if(msg&&msg.id===cur.id){put(msg.a,msg.b,hist.length&&histId===cur.id?"Ångra":"",undo);return;}
+  if(ai.state==="fail")put("Sången kunde inte tas bort helt.",ai.err,"Försök igen",()=>$("bAiRun").click());
+  else if(!stereo)put("Låten är i mono.","Då går det inte att ta bort sången.");
+  else if(ai.state==="done"&&!lyrics.length)put("Sången är borta.","Lägg in texten så kan du sjunga med.");
+  else if(ai.state==="done")put("Säg hur du vill ha låten.",{rost:"Eller tryck på en röst för att ta bort den.",ark:"Eller tryck på en rad för att byta vem som sjunger den.",band:"Eller dra ett band i sidled."}[con]);
+  else put("Förbereder låten.");
+}
+function dockH(){const h=G("vDock").offsetHeight;if(h!==dockH.v){dockH.v=h;el.style.setProperty("--dh",h+"px");layout();}}
+let layout=()=>{};
+
+/* ── förstå önskemålet: Gemini om nyckel finns, annars enkel ordtolkning ── */
+const ask=t=>`Du är mixhjärnan i en karaokeapp. Användaren beskriver på svenska hur låten ska bli. Översätt till ändringar i mixen.
+Spår: lead=huvudsång (originalsångaren), kor=kör och stämmor, inst=all musik i ett enda spår (enskilda instrument kan INTE styras).
+Låtens rader (nummer: del: text):
+${LN.map((l,i)=>i+": "+(cur.sec&&cur.sec.length===LN.length&&cur.sec[i]||(l.rep?"upprepas, troligen refräng":"-"))+": "+l.t).join("\n")||"0: hela låten, ingen text finns"}
+Nuvarande nivåer 0-100 per rad: ${JSON.stringify(Object.fromEntries(ST.map(([s])=>[s,plan()[s].map(x=>Math.round(x*100))])))}
+Tonart nu: ${semi} halvtoner (tillåtet -12 till 12, ett helt tonsteg = 2). Tempo nu: ${Math.round(tempo*100)} % (50-150).
+Regler: Där användaren själv ska sjunga är lead 0. Där originalet ska sjunga är lead 100. "Rösten", "sången" eller "rösterna" betyder både lead och kor om kören inte nämns för sig. Stöd eller "lite kvar" är 15-25. Ändra bara det som efterfrågas. rader är en lista med radnummer, eller "alla". Återställ betyder alla spår 100, ton 0, tempo 100. Går önskan inte att göra med dessa spår: förklara kort i svar och lämna andringar tom.
+Svara ENBART med JSON: {"svar":"en kort mening på svenska, du-tilltal, om vad som nu gäller","andringar":[{"spar":"lead","rader":[0,1],"niva":0}],"ton":null,"tempo":null}
+Användarens önskan: ${JSON.stringify(t)}`;
+function apply(p){
+  push();const P=plan();let n=0;
+  for(const a of Array.isArray(p.andringar)?p.andringar:[]){const v=+a.niva;if(!P[a.spar]||!isFinite(v)||a.niva===null)continue;(Array.isArray(a.rader)?a.rader:[...P[a.spar].keys()]).forEach(i=>{i=+i;if(i>=0&&i<P[a.spar].length){P[a.spar][i]=cl(v/100);n++;}});}
+  if(typeof p.ton==="number"&&isFinite(p.ton)){setKey(p.ton);n++;}
+  if(typeof p.tempo==="number"&&isFinite(p.tempo)){setTem(p.tempo/100);n++;}
+  if(!n)hist.pop();did();return n;
+}
+function local(t){
+  t=t.toLowerCase();const all=[...Array(n1()).keys()],ref=LN.length?all.filter(chor):[],ver=all.filter(i=>!ref.includes(i)),A=[],p={andringar:A,ton:null,tempo:null},said=[];
+  const add=(spar,rader,niva)=>A.push({spar,rader,niva}),has=r=>r.test(t);
+  if(has(/återställ|börja om|som original/)){ST.forEach(([s])=>add(s,all,100));p.ton=0;p.tempo=100;p.svar="Allt är som i originalet igen.";return p;}
+  const wantRef=has(/refräng/)&&!has(/vers/),noRef=has(/refräng/)&&!ref.length;
+  if(noRef){p.svar="Jag vet inte vilka rader som är refräng. Klistra in texten med rubriker som [Chorus], eller välj rader i Textarket.";return p;}
+  const where=wantRef?ref:has(/vers/)&&!has(/refräng/)?ver:all;
+  if(has(/varannan/)){add("lead",all.filter(i=>i%2),0);add("lead",all.filter(i=>!(i%2)),100);said.push("du har varannan rad");}
+  else if(has(/jag.*refräng.*(original|orginal|han|hon|sångar).*vers/)){add("lead",ref,0);add("lead",ver,100);said.push("refrängen är din, originalet tar versen");}
+  else if(has(/jag.*vers.*(original|orginal|han|hon|sångar).*refräng/)){add("lead",ver,0);add("lead",ref,100);said.push("versen är din, originalet tar refrängen");}
+  else if(has(/bara (sången|rösten|rösterna)|a ?cap/)){add("inst",all,0);add("lead",all,100);add("kor",all,100);said.push("bara rösterna är kvar");}
+  else{
+    const soft=has(/svagt|lite|stöd|dämpa|lägre/),q=soft?20:0,cut=has(/ta bort|bort|utan|tyst|stäng|dämpa|sänk (rösten|sången)|svagt|stöd|jag sjunger/),keepK=has(/behåll[^,]*kör|kören kvar|med kör|inte kören/),onlyK=has(/(bort|utan) (kör|bakgrund|stämm)/);
+    if(cut&&!onlyK&&has(/huvud|sång|röst|lead|sjunger/)){add("lead",where,q);said.push(q?"huvudsången ligger svagt kvar":"huvudsången är borta");if(!keepK&&!has(/huvud|lead/)&&!soft)add("kor",where,0);}
+    if(onlyK){add("kor",where,0);said.push("kören är borta");}
+    if(keepK){add("kor",all,100);said.push("kören är kvar");}
+    if(has(/(tillbaka|lägg till|vill höra)[^,]*(sång|röst)/)){add("lead",where,100);said.push("huvudsången är tillbaka");}
+  }
+  const m=t.match(/(\d+|ett|två|tre|en|fyra)\s*(hela |halv)?\s*ton/);if(m){const n={en:1,ett:1,"två":2,tre:3,fyra:4}[m[1]]||+m[1],d=(has(/höj|upp/)?1:-1)*n*(m[2]==="halv"?1:2);p.ton=semi+d;said.push("tonarten är "+(d<0?"sänkt":"höjd"));}
+  if(has(/lugn|långsam/)){p.tempo=Math.round(tempo*100)-10;said.push("tempot är lägre");}else if(has(/snabb/)){p.tempo=Math.round(tempo*100)+10;said.push("tempot är högre");}
+  const s=said.join(", ");p.svar=s?s[0].toUpperCase()+s.slice(1)+".":"Det förstod jag inte. Prova ”ta bort huvudsången men behåll kören”.";return p;
+}
+async function wish(t){
+  t=t.trim();if(!t||busy||!cur)return;
+  if(!analyzed){say("Vänta några sekunder, låten delas upp.");return;}
+  G("vQ").value="";G("vQ").blur();busy=true;el.classList.add("think");put("Tolkar …","”"+t+"”");const id=cur.id;
+  let p=null,src="";
+  if(gemKey){
+    const c=new AbortController(),k=setTimeout(()=>c.abort(),30000);
+    try{
+      await gemModels();const tx=await gemCall({contents:[{parts:[{text:ask(t)}]}],generationConfig:{temperature:.1,responseMimeType:"application/json"}},c.signal);
+      const a=tx.indexOf("{"),b=tx.lastIndexOf("}");p=JSON.parse(tx.slice(a,b+1));src="Tolkat av Gemini";
+    }catch(e){console.warn("tolkning",e);p=null;src="Gemini svarade inte, enkel tolkning användes";}
+    clearTimeout(k);
+  }else src="Enkel tolkning. Lägg in Gemini-nyckeln under Text för fri tolkning";
+  busy=false;el.classList.remove("think");if(!cur||cur.id!==id){idle();return;}
+  if(!p||typeof p!=="object")p=local(t);
+  LS.set("ks_wished",true);say(typeof p.svar==="string"?p.svar:"Klart.",src);apply(p);chips();
+  if(navigator.vibrate)try{navigator.vibrate(12);}catch(e){}
+}
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+if(SR){const m=G("vMic");m.hidden=false;let r=null;
+  m.onclick=()=>{if(r){r.stop();return;}
+    if(playing)pause();r=new SR();r.lang="sv-SE";r.interimResults=true;let tx="";
+    r.onresult=e=>{tx=[...e.results].map(x=>x[0].transcript).join(" ");G("vQ").value=tx;};
+    r.onend=()=>{r=null;m.classList.remove("on");if(tx.trim())wish(tx);};
+    r.onerror=e=>{if(e.error==="not-allowed")say("Mikrofonen är avstängd för appen.","Skriv i rutan i stället.");};
+    try{r.start();m.classList.add("on");}catch(e){r=null;}};}
+
+/* ── knappar ── */
+function look(c){con=c;LS.set("ks_look",c);root.dataset.c=c;document.querySelectorAll(".looks button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.c===c));follow=true;shown="";msg=null;const m=document.querySelector('meta[name="theme-color"]');if(m)m.content={rost:"#120a10",ark:"#d8412a",band:"#062a2e"}[c];idle();layout();}
+function sing(on){singing=on;el.classList.toggle("sing",on);G("vSing").textContent=on?"Klar":"Sjung";follow=true;shown="";
+  if(on&&cur&&!playing)togglePlay();dockH();}
+const chips=()=>{G("vChips").hidden=LS.get("ks_wished",false)&&document.activeElement!==G("vQ");dockH();};
+G("vChips").onpointerdown=e=>e.preventDefault();
+G("vChips").onclick=e=>{const b=e.target.closest("button");if(b)wish(b.textContent);};
+G("vQ").onfocus=chips;G("vQ").onblur=()=>setTimeout(chips,150);
+G("vF").onsubmit=e=>{e.preventDefault();wish(G("vQ").value);};
+G("vPlay").onclick=()=>togglePlay();G("vSing").onclick=()=>sing(!singing);
+let drag=false;G("vSeek").oninput=e=>{drag=true;if(buf)G("vT").textContent=fmt(e.target.value/1000*buf.duration);};
+G("vSeek").onchange=e=>{drag=false;if(buf)seek(e.target.value/1000*buf.duration);follow=true;};
+G("vKd").onclick=()=>{push();setKey(semi-1);};G("vKu").onclick=()=>{push();setKey(semi+1);};
+G("vTd").onclick=()=>{push();setTem(tempo-.05);};G("vTu").onclick=()=>{push();setTem(tempo+.05);};
+G("vNow").onclick=()=>openSheet("sh-lib");G("vAdd").onclick=()=>openSheet("sh-text");
+G("vNav").onclick=e=>{const b=e.target.closest("button");if(b)openSheet(b.dataset.sh);};
+bindFiles("vFile",addFiles);
+G("vL1").onclick=()=>{if(!singing&&idx>=0&&LN.length)openFix(idx);};
+G("vTags").onclick=e=>{const b=e.target.closest("button");if(!b||!cur)return;const s=b.dataset.s;
+  if(s==="kor"&&!split()){if(cur.kor==="none"){say("Den här låten har ingen kör.");return;}if(ai.state!=="done"){say("Vänta tills sången är borta.");return;}}
+  push();const off=see(s,curT())<.05;plan()[s].fill(off?1:0);say(SN[s]+(off?" är tillbaka.":" är borta."));did();};
+let rd=false;G("vRows").addEventListener("pointerdown",()=>rd=false);
+G("vRows").oninput=e=>{if(!cur)return;const s=e.target.parentNode.dataset.s;if(!rd){push();rd=true;}plan()[s].fill(e.target.value/100);applyGains();rowsUI();labels(true);};
+G("vRows").onchange=e=>{rd=false;const s=e.target.parentNode.dataset.s;say(SN[s]+" "+e.target.value+" %");did();};
+let ft=0;["pointerdown","wheel"].forEach(x=>G("vArk").addEventListener(x,()=>{follow=false;clearTimeout(ft);ft=setTimeout(()=>follow=true,5000);},{passive:true}));
+G("vArk").onclick=e=>{const b=e.target.closest("button");if(!b||!cur)return;const i=+b.dataset.i;if(singing){seek(LN[i].s+lyrOffset-.5);follow=true;return;}
+  push();const p=plan();p.lead[i]=p.lead[i]>.4?0:1;say(p.lead[i]?"Originalet sjunger raden.":"Raden är din.");did();};
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&singing)sing(false);});
+if(window.visualViewport)visualViewport.addEventListener("resize",()=>{const v=visualViewport,k=innerHeight-v.height-v.offsetTop;G("vDock").style.transform=k>80&&document.activeElement===G("vQ")?`translateY(${-k}px)`:"";});
+
+function labels(force){
+  const t=buf?curT():0,k=ST.map(([s])=>Math.round(see(s,t)*100)),none=cur&&cur.kor==="none",key=k.join()+none+split()+analyzed;if(!force&&key===labels.k)return;labels.k=key;
+  ST.forEach(([s],i)=>{
+    const tx=!analyzed?"…":s==="kor"&&none?"Finns inte":s==="kor"&&!split()?(k[i]<5?"Borta":"Följer sången"):k[i]<5?(s==="lead"?"Din plats":"Borta"):k[i]<100?k[i]+" %":"Hörs";
+    const b=G("vTags").children[i];b.classList.toggle("off",k[i]<5);b.lastChild.textContent=tx;b.setAttribute("aria-pressed",k[i]>=5);
+    const r=G("vRows").children[ORD.indexOf(s)];r.children[1].textContent=k[i]>=5&&!(s==="kor"&&!split())?k[i]+" %":tx;r.lastChild.disabled=s==="kor"&&none;if(!rd)r.lastChild.value=k[i];});
+}
+
+/* ── texten i takt ── */
+let idx=-1,wEls=[],mode="";
+function fit(){const e=G("vL1");e.style.fontSize="";const max=innerHeight*(singing?.42:.17);let f=parseFloat(getComputedStyle(e).fontSize);for(let i=0;i<14&&(e.scrollHeight>max||e.scrollWidth>e.clientWidth+2)&&f>18;i++){f*=.93;e.style.fontSize=f+"px";}}
+addEventListener("resize",()=>{shown="";dockH.v=0;dockH();layout();});
+function words(t){
+  const L=LN,add=G("vAdd");
+  if(!cur)return;
+  if(!L.length||cur.lyrState==="rough"){
+    const k="x"+cur.id+L.length+syncBusy+(ai.state);if(k!==shown){shown=k;idx=-1;wEls=[];G("vLyr").className="";G("vWho").textContent="";G("vDots").hidden=true;
+      G("vL1").textContent=L.length?(con==="band"||con==="rost"?L[0].t:""):cur.title;G("vL2").textContent=L.length?(syncBusy?"Lägger texten i takt …":ai.state==="done"?"Texten ligger inte i takt än.":"Texten läggs i takt när sången är borta."):"Ingen text än.";add.hidden=!!L.length;fit();rows.forEach(r=>r.classList.remove("now"));}
+    return;
+  }
+  const tt=t-lyrOffset;let a=-1,lo=0,hi=L.length-1;while(lo<=hi){const m=(lo+hi)>>1;if(L[m].s<=tt){a=m;lo=m+1;}else hi=m-1;}
+  const nx=L[a+1],gone=a<0||(tt-L[a].s>L[a].end+1.2&&(!nx||nx.s-tt>.4));
+  const up=gone&&!!nx,i=up?a+1:Math.max(0,a),end=gone&&!nx;
+  const k=i+(end?"e":"")+cur.id;
+  if(k!==shown){shown=k;idx=i;add.hidden=true;
+    if(end){G("vL1").textContent=singing?"Snyggt sjunget":"Slut";G("vL2").textContent="";wEls=[];G("vWho").textContent="";}
+    else{wEls=span(L[i]);G("vL1").replaceChildren(...wEls);G("vL2").textContent=L[i+1]?L[i+1].t:"";const w=who(i);G("vLyr").className=w==="orig"?"":"du";G("vWho").textContent=w==="orig"?"Originalet sjunger":w==="kor"?"Du och kören":"Din rad";}
+    fit();rows.forEach((r,j)=>r.classList.toggle("now",j===i));labels();}
+  if(wEls.length)paint(L[i],wEls,tt);
+  const dt=up?nx.s-tt:9,D=G("vDots");D.hidden=!(playing&&up&&dt<=3.2);if(!D.hidden)[...D.children].forEach((d,j)=>d.classList.toggle("on",3-Math.ceil(dt)>=j-0&&dt<=3-j));
+  if(con==="ark"){for(let j=Math.max(0,i-1);j<=Math.min(rows.length-1,i+1);j++)paint(L[j],rows[j].children,tt);
+    if(follow&&(playing||singing)){const A=G("vArk"),y=rows[i].offsetTop-innerHeight*(singing?.24:.2);A.scrollTop+=still?y-A.scrollTop:(y-A.scrollTop)*.09;}}
+}
+
+/* ── hur starkt varje spår låter just nu (mäts före volymen, så gestalterna lever även när de är tysta) ── */
+const VIS=["lead","kor","trum","bas","instr"],lev={},tdb=new Float32Array(512);VIS.forEach(s=>lev[s]={r:0,g:1,pk:.03,an:null});
+let anOk=false;
+function anSet(){if(anOk||!AC||!taps)return;anOk=true;const mk=(src,ty,f,q)=>{let n=src;if(ty){const b=AC.createBiquadFilter();b.type=ty;b.frequency.value=f;if(q)b.Q.value=q;src.connect(b);n=b;}const a=AC.createAnalyser();a.fftSize=512;n.connect(a);return a;};
+  lev.lead.an=mk(taps.voc);lev.kor.an=mk(taps.kor);lev.bas.an=mk(taps.inst,"lowpass",140);lev.trum.an=mk(taps.inst,"highpass",5000);lev.instr.an=mk(taps.inst,"bandpass",900,.6);}
+function levels(t){anSet();for(const s of VIS){const o=lev[s];let x=0;if(playing&&o.an){o.an.getFloatTimeDomainData(tdb);for(const v of tdb)x+=v*v;x=Math.sqrt(x/tdb.length);}
+  o.pk=Math.max(o.pk*.9992,x,.01);const r=playing?cl(x/o.pk):0;o.r+=(r-o.r)*(r>o.r?.45:.12);
+  const g=!cur?1:!analyzed?1:see(s==="lead"||s==="kor"?s:"inst",t);o.g+=(g-o.g)*.07;}
+  if(!split())lev.kor.r=lev.lead.r;}
+
+/* ── 3D ── */
+let draw=()=>{};const mats={},rib={};
+function boot3d(){
+if(!window.THREE)return;
+const T=THREE,STEMS=VIS;let R;try{R=new T.WebGLRenderer({canvas:G("gl"),antialias:true,alpha:true,powerPreference:"high-performance"});}catch(e){return;}
+R.setPixelRatio(Math.min(devicePixelRatio||1,2));
+const clamp=cl,mix=mix2,cam=new T.PerspectiveCamera(32,1,.1,60),S1=new T.Scene,S2=new T.Scene;
+let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+// Gestalter: punkter på ytan av enkla kroppsdelar. [ax,ay,az,bx,by,bz,ra,rb] = kapsel, {e:[c,r]} = ellipsoid
+const body=(o={})=>{const P=[{e:[0,1.63,.01,.098,.128,.112]},[0,1.42,0,0,1.54,0,.05,.046],[-.15,1.39,0,.15,1.39,0,.06,.06],{e:[0,1.21,0,.172,.235,.108]},
+  [.19,1.38,0,.31,1.15,.1,.05,.042],[.31,1.15,.1,.07,1.44,.21,.042,.03],{e:[.055,1.46,.215,.042,.045,.04]},[.09,1.38,.24,.02,1.56,.165,.013,.03]];
+  if(o.up)P.push([-.19,1.38,0,-.4,1.52,.06,.05,.04],[-.4,1.52,.06,-.47,1.78,.1,.04,.028]);else P.push([-.19,1.38,0,-.31,1.13,.03,.05,.042],[-.31,1.13,.03,-.3,.88,.13,.042,.028]);
+  if(o.dress)P.push([0,1.0,0,0,.28,0,.13,.33]);else P.push({e:[0,.95,0,.155,.13,.112]},[.08,.9,0,.12,.5,.03,.088,.06],[.12,.5,.03,.14,.07,0,.06,.042],[-.08,.9,0,-.13,.5,0,.088,.06],[-.13,.5,0,-.17,.07,-.02,.06,.042],[.14,.04,-.02,.16,.03,.14,.04,.032],[-.17,.04,-.04,-.21,.03,.11,.04,.032]);
+  if(o.hair)P.push({e:[0,1.65,-.05,.125,.15,.115]},[0,1.62,-.08,0,1.36,-.11,.115,.09]);return P};
+function sample(P,n,ox=0,oy=0,oz=0,sc=1){const area=P.map(p=>p.e?12*((p.e[3]*p.e[4]+p.e[4]*p.e[5]+p.e[3]*p.e[5])/3):6.3*(p[6]+p[7])/2*(Math.hypot(p[3]-p[0],p[4]-p[1],p[5]-p[2])+p[6]+p[7])),sum=area.reduce((a,b)=>a+b),pos=[],nor=[];
+  const inside=(x,y,z,me)=>P.some((p,i)=>{if(i===me)return false;if(p.e){const e=p.e;return((x-e[0])/e[3])**2+((y-e[1])/e[4])**2+((z-e[2])/e[5])**2<.86}
+    const d=[p[3]-p[0],p[4]-p[1],p[5]-p[2]],q=[x-p[0],y-p[1],z-p[2]],t=clamp((d[0]*q[0]+d[1]*q[1]+d[2]*q[2])/(d[0]**2+d[1]**2+d[2]**2)),r=mix(p[6],p[7],t)*.93;return(q[0]-d[0]*t)**2+(q[1]-d[1]*t)**2+(q[2]-d[2]*t)**2<r*r});
+  P.forEach((p,i)=>{for(let k=Math.round(n*area[i]/sum);k--;){let x,y,z,a=rnd()*6.2832,u=rnd()*2-1,s=Math.sqrt(1-u*u),N=[s*Math.cos(a),u,s*Math.sin(a)];
+    if(p.e){const e=p.e;x=e[0]+N[0]*e[3];y=e[1]+N[1]*e[4];z=e[2]+N[2]*e[5];N=[N[0]/e[3],N[1]/e[4],N[2]/e[5]];const l=Math.hypot(...N);N=N.map(v=>v/l)}
+    else{const d=new T.Vector3(p[3]-p[0],p[4]-p[1],p[5]-p[2]),v=new T.Vector3(...N),h=d.clone().normalize(),t=rnd();v.addScaledVector(h,-v.dot(h)).normalize();const r=mix(p[6],p[7],t);x=p[0]+d.x*t+v.x*r;y=p[1]+d.y*t+v.y*r;z=p[2]+d.z*t+v.z*r;N=[v.x,v.y,v.z]}
+    if(inside(x,y,z,i))continue;pos.push(ox+x*sc,oy+y*sc,oz+z*sc);nor.push(...N)}});return[pos,nor]}
+const VS=`attribute vec3 nor;attribute float rn;uniform float t,gone,lev,px,mode;varying float a;varying float h;
+void main(){vec3 p=position;float k=smoothstep(rn*.55,rn*.55+.45,gone);
+if(mode<.5){p.x+=sin(t*.9+p.y*1.6)*.016*p.y;p+=nor*lev*(.012+.05*rn*rn);}
+else if(mode<1.5){float d=length(p.xz);p.y+=sin(d*5.-t*5.)*.07*lev/(1.+d*.3);}
+else if(mode<2.5){p.x+=sin(p.y*2.2+t*.8+rn*.4)*(.03+.12*lev);}
+else p+=nor*lev*.16*rn;
+if(mode<.5&&rn>.8)k=0.;p+=k*vec3(sin(rn*40.+p.y*3.+t*.3)*.7,rn*1.5+.25,cos(rn*53.+p.x*4.)*.6);
+vec4 m=modelViewMatrix*vec4(p,1.);vec3 n=normalize(normalMatrix*nor);
+float rim=pow(1.-abs(n.z),1.6),key=max(0.,dot(n,normalize(vec3(-.55,.6,.5))));
+a=mode<.5?(n.z<-.05?.05:.07+.62*rim+.6*key):.42;a*=(.62+.75*lev);a*=1.-k;if(mode<.5&&rn>.8)a=max(a,rim*.4*step(-.05,n.z)*gone);h=key;
+if(mode>.5&&mode<1.5)a*=smoothstep(5.2,.6,length(position.xz))*(.5+lev);
+if(mode>1.5&&mode<2.5)a*=(.25+lev*.9);
+gl_Position=projectionMatrix*m;gl_PointSize=px*(mode<.5?.0115:.015)*(1.+k*1.2)/-m.z;}`;
+const FS=`precision mediump float;uniform vec3 c1,c2;varying float a,h;void main(){float d=length(gl_PointCoord-.5);if(d>.5||a<.01)discard;gl_FragColor=vec4(mix(c2,c1,clamp(h*1.4,0.,1.)),a*smoothstep(.5,.15,d));}`;
+function cloud(s,[p,n],mode,c1,c2){const g=new T.BufferGeometry;g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('nor',new T.Float32BufferAttribute(n,3));g.setAttribute('rn',new T.Float32BufferAttribute(Array.from({length:p.length/3},rnd),1));
+  const m=mats[s]||(mats[s]=new T.ShaderMaterial({vertexShader:VS,fragmentShader:FS,transparent:true,depthWrite:false,depthTest:false,blending:T.AdditiveBlending,uniforms:{t:{value:0},gone:{value:0},lev:{value:0},px:{value:1},mode:{value:mode},c1:{value:new T.Color(c1)},c2:{value:new T.Color(c2)}}}));
+  const o=new T.Points(g,m);o.frustumCulled=false;S1.add(o);return o}
+cloud('lead',sample(body({up:1,hair:0}),30000),0,'#fff0dc','#ff8a5c');
+cloud('kor',[[-1.0,-1.5,{dress:1,hair:1}],[1.0,-1.5,{dress:1,hair:1}],[-.5,-2.3,{}],[.52,-2.3,{}]].map(([x,z,o])=>sample(body(o),11000,x,0,z,.97)).reduce((a,b)=>[a[0].concat(b[0]),a[1].concat(b[1])]),0,'#ffd9e0','#c8506e');
+{const p=[],n=[];for(let i=0;i<15000;i++){const r=.35+rnd()**.7*5,q=Math.round(r*9)/9,a=rnd()*6.2832;p.push(Math.cos(a)*q,0,Math.sin(a)*q-.6);n.push(0,1,0)}cloud('bas',[p,n],1,'#b98f9c','#8d5f70')}
+{const p=[],n=[];for(let i=0;i<34;i++){const x=(i-16.5)*.17;for(let k=0;k<330;k++){p.push(x+(rnd()-.5)*.012,rnd()*3.4,-3.6+Math.cos(i*.33)*.25);n.push(0,0,1)}}cloud('instr',[p,n],2,'#e8c9c4','#a88896')}
+{const p=[],n=[],ring=(x,y,z,r,h,k)=>{for(let i=0;i<k;i++){const a=rnd()*6.2832,top=rnd()<.35,q=top?Math.sqrt(rnd())*r:r;p.push(x+Math.cos(a)*q,y+(top?h:rnd()*h),z+Math.sin(a)*q);n.push(Math.cos(a)*(top?0:1),top?1:.2,Math.sin(a))}};
+ ring(0,.02,0,.27,.4,1800);ring(-.36,.42,.1,.17,.14,1100);ring(.36,.3,.06,.21,.3,1300);ring(-.12,.72,-.12,.14,.17,900);ring(.17,.72,-.12,.15,.17,900);ring(-.52,.98,-.16,.24,.01,900);ring(.5,1.08,-.18,.27,.01,1000);
+ for(let i=0;i<p.length;i+=3){p[i]=p[i]*.8-1.42;p[i+1]*=.8;p[i+2]=p[i+2]*.8-.35}cloud('trum',[p,n],3,'#ffe2cc','#c98a7a')}
+const TAG={lead:[0,1.02,.2],kor:[-1.05,1.98,-1.5],inst:[1.1,1.98,-1.5]};
+/* tyget */
+const RV=`uniform float t,lev,w,idx,wind;varying vec3 vn;varying vec2 u;varying float z;
+vec3 f(vec2 q){float x=q.x,s=q.y;float b=idx*1.7;float y=sin(x*.9+t*.5+b)*.16+sin(x*2.1-t*.8+b*2.)*.05*(1.+lev*2.);
+float tw=sin(x*.55+t*.32+b)*1.05+sin(x*1.3-t*.27)*.35;float r=s*w*(1.+lev*.5+.12*sin(x*5.-t*3.)*lev);
+float fold=sin(s*7.+x*1.1+t*.4+b)*.055*min(1.,w*3.);return vec3(x,y+r*cos(tw),r*sin(tw)+fold+sin(x*.7+b)*.3);}
+void main(){vec2 q=vec2(position.x,position.y);vec3 p=f(q),a=f(q+vec2(.02,0.))-p,b=f(q+vec2(0.,.02))-p;vn=normalMatrix*normalize(cross(a,b));u=vec2(q.x,q.y);z=p.z;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`;
+const RF=`precision highp float;uniform vec3 c1,c2;uniform float w,lev,op;varying vec3 vn;varying vec2 u;varying float z;
+void main(){vec3 n=normalize(vn);float f=abs(n.z),k=abs(dot(n,normalize(vec3(-.4,.75,.55)))),s=pow(k,14.),r=pow(1.-f,2.);
+float weave=.97+.03*sin(u.y*220.)*sin(u.x*160.);vec3 c=mix(c2,c1,.15+.85*k)*weave+c1*s*.5+c1*r*.12;c*=.78+.3*lev+z*.18;
+float e=smoothstep(1.,.96,abs(u.y));gl_FragColor=vec4(c,e*op);}`;
+const RO=[["kor","#f7b9b4","#8a2f3e"],["lead","#ffd8c0","#c4532f"],["instr","#fff4df","#a8987c"],["bas","#5fb3ac","#0e4a50"],["trum","#c9e6da","#3f7a74"]];
+RO.forEach(([s,a,b],i)=>{const o=new T.Mesh(new T.PlaneGeometry(9,2,220,16),new T.ShaderMaterial({vertexShader:RV,fragmentShader:RF,side:T.DoubleSide,transparent:true,uniforms:{t:{value:0},lev:{value:0},w:{value:.3},idx:{value:i},op:{value:1},c1:{value:new T.Color(a)},c2:{value:new T.Color(b)}}}));o.frustumCulled=false;S2.add(o);rib[s]=o;});
+let W,H,sm=0,time=0,ys=[];const v=new T.Vector3;
+layout=()=>{W=innerWidth;H=innerHeight;R.setSize(W,H,false);cam.aspect=W/H;cam.updateProjectionMatrix();Object.values(mats).forEach(m=>m.uniforms.px.value=R.domElement.height*1.75);
+  const top=H*.32,bot=H-(dockH.v||300)+30;ys=[0,1,2].map(i=>mix(top,bot,(i+.42)/3));[...G("vRows").children].forEach((r,i)=>r.style.top=ys[i]+"px");};
+draw=dt=>{
+  sm+=((singing?1:0)-sm)*(still?1:.06);if(!still)time+=dt;
+  if(con==="rost"){
+    for(const s of VIS){const m=mats[s].uniforms;m.t.value=time;m.lev.value=lev[s].r*(.25+.75*lev[s].g);m.gone.value=1-lev[s].g;}
+    const dist=Math.max(5.6,4.4/Math.min(cam.aspect*1.25,1))+sm*.2,a=Math.sin(time*.13)*.13,sp=2*dist*Math.tan(16*Math.PI/180),dh=dockH.v||300;
+    const c=mix(cur?(H*.27+H-dh+30)/2/H:.325,(H*.44+H-150)/2/H,sm),cy=1.02+(c-.5)*sp;
+    cam.position.set(Math.sin(a)*dist,cy+.12,Math.cos(a)*dist);cam.lookAt(0,cy,0);R.render(S1,cam);
+    if(!singing&&cur)[...G("vTags").children].forEach(b=>{v.set(...TAG[b.dataset.s]).project(cam);const w=b.offsetWidth;b.style.transform=`translate(${cl((v.x+1)/2*W-w/2,6,W-w-6)}px,${(1-v.y)/2*H-22}px)`;});
+  }else if(con==="band"){
+    const dist=7;cam.position.set(0,0,dist);cam.lookAt(0,0,0);const per=2*dist*Math.tan(16*Math.PI/180)/H,far=[.08,.42,.17,.74,.84];
+    RO.forEach(([s],i)=>{const o=rib[s],m=o.material.uniforms,near=i<2?ys[i]-12:ys[2]-12+(i-3)*26,y=cur?mix(near,far[i]*H,sm):[.1,.24,.36,.48,.58][i]*H;
+      m.t.value=time;m.lev.value=lev[s].r*lev[s].g;m.w.value=mix(.012,i<2?.34:.24,lev[s].g);m.op.value=s==="lead"?1-sm*mix(1,.72,lev[s].g):1;o.position.y=(H/2-y)*per;o.position.z=s==="lead"?-.6*sm:(i>2?-.12*(i-2):0);o.rotation.z=(i-2)*.03;});
+    R.render(S2,cam);}
+};
+layout();
+}
+try{boot3d();}catch(e){console.warn("3D",e);draw=()=>{};}
+
+/* ── arken: samma funktioner, färre saker framme ── */
+(()=>{
+  const hide=x=>{if(x)x.classList.add("v2hide");};
+  const more=(t,...n)=>{const d=document.createElement("details");d.className="more";const s=document.createElement("summary");s.textContent=t;d.append(s,...n);return d;};
+  const blk=id=>$(id).closest(".blk"),txt=$("sh-text"),head=txt.querySelector(".shHead");
+  /* Text */
+  const p=document.createElement("div");p.className="blk";p.innerHTML='<div class="bh">Klistra in låtens text</div><div class="note" style="margin:0 0 10px">Ta med rubriker som [Verse] och [Chorus] från Suno. Då vet appen vad som är refräng.</div>';
+  head.after(p);const ta=$("taLyr");ta.placeholder="[Verse 1]\nFörsta raden …";p.append(ta,$("bUseLyr"));$("bUseLyr").classList.remove("sec");$("bUseLyr").textContent="Lägg texten i takt";
+  hide(document.querySelector(".manTx"));$("lyrSt").style.marginTop="10px";p.append($("lyrSt"));
+  const gem=document.querySelector(".gemBlk");hide(gem.querySelector(".bh"));
+  const lang=blk("langChips");hide(lang.querySelector(".bh"));
+  const fin=blk("offV");hide(fin.querySelector(".bh"));
+  const get=document.querySelector(".getTx");hide(get.querySelector(".bh"));
+  p.after(more("Flytta eller rätta texten",fin),more("Gemini, bättre gehör och fri tolkning",gem),more("Hämta texten från nätet",get),more("Språk och instrumental",lang),more("Låt telefonen gissa orden",document.querySelector(".aiGuess")));
+  hide(document.querySelector(".aiGuess .bh"));
+  /* Utseende */
+  const look_=document.createElement("div");look_.className="sheet";look_.id="sh-look";
+  look_.innerHTML='<div class="shHandle"></div><div class="shHead"><h3>Utseende</h3><button class="iconBtn" title="Stäng"><svg class="ic"><use href="#icX"/></svg></button></div><div class="looks">'+LOOK.map(([c,n])=>`<button type="button" data-c="${c}"><img src="looks/${c}.webp" alt="" loading="lazy"><span>${n}</span></button>`).join("")+"</div>";
+  look_.querySelector(".iconBtn").onclick=closeSheet;look_.querySelector(".looks").onclick=e=>{const b=e.target.closest("button");if(b){look(b.dataset.c);setTimeout(closeSheet,220);}};
+  $("sheetWrap").append(look_);
+  /* Mer */
+  const m=$("sh-more"),mh=m.querySelector(".shHead"),q=document.createElement("div");q.className="blk";
+  q.innerHTML='<button class="btn" id="mSing">Mikrofon, sångcoach och inspelning</button><button class="btn sec" id="mMix" style="margin-top:10px">Spara som ljudfil och sångborttagning</button><button class="btn sec" id="mLoop" style="margin-top:10px">Loopa ett parti</button>';
+  mh.after(q);$("mSing").onclick=()=>openSheet("sh-sing");$("mMix").onclick=()=>openSheet("sh-mix");$("mLoop").onclick=()=>{closeSheet();$("bLoop").click();};
+  blk("themeGrid").classList.add("v2hide");blk("bStage2").classList.add("v2inst");$("bStage2").classList.add("v2hide");$("swFx").closest(".tgl").classList.add("v2hide");
+  const old=document.createElement("button");old.className="btn sec";old.style.marginTop="10px";old.textContent="Gå till det gamla gränssnittet";old.onclick=()=>{LS.set("ks_v2",false);location.reload();};q.append(old);
+  /* Mixer */
+  $("sh-mix").querySelector("h3").textContent="Ljud";document.querySelector(".faders").closest(".blk").classList.add("v2hide");
+  const redo=document.createElement("button");redo.className="btn sec";redo.style.marginTop="12px";redo.textContent="Ta bort sången igen med nyaste modellen";
+  redo.onclick=()=>{if(!cur||cur.instr)return;if(fgBusy()){toast("Vänta tills det som pågår är klart","e");return;}closeSheet();redoSong();};$("bAiRun").after(redo);
+})();
+
+/* ── igång ── */
+look(con);chips();V2.changed();
+let lt=0;const fr=n=>{requestAnimationFrame(fr);const d=n-lt;if(document.hidden||d<11||!$("syn").hidden)return;lt=n;
+  const t=buf?curT():0;levels(t);if(!tapMode)words(t);labels();
+  if(buf&&!drag){const p=t/buf.duration;G("vSeek").value=p*1000;G("vSeek").style.setProperty("--p",p*100+"%");const s=fmt(t);if(s!==fr.s){fr.s=s;G("vT").textContent=s;}}
+  if(fr.p!==playing){fr.p=playing;G("vPlay").innerHTML=playing?IS:IP;G("vPlay").setAttribute("aria-label",playing?"Pausa":"Spela");}
+  if(!$("sheetWrap").classList.contains("on")||con!=="ark")draw(Math.min(.05,d/1000));};
+requestAnimationFrame(fr);
+V2.test={wish,local,plan,look,sing,lev,apply};
+}else{
+  const b=document.createElement("button");b.className="btn";b.textContent="Prova det nya gränssnittet";b.onclick=()=>{LS.set("ks_v2",true);location.reload();};
+  const w=document.createElement("div");w.className="blk";w.append(b);document.querySelector("#sh-more .shHead").after(w);
+}

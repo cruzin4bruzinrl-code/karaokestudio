@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="sv">
 <head>
-<meta charset="UTF-8"><script>try{var t=JSON.parse(localStorage.getItem("ks_theme"));if(t)document.documentElement.dataset.theme=t}catch(e){}(function(){function f(){var z=Math.min(1,innerWidth/384,innerHeight/770);document.documentElement.style.setProperty("--z",z.toFixed(4))}f();addEventListener("resize",f)})()</script>
+<meta charset="UTF-8"><script>try{if(localStorage.getItem("ks_v2")!=="false")document.documentElement.classList.add("v2");var t=document.documentElement.classList.contains("v2")?"":JSON.parse(localStorage.getItem("ks_theme"));if(t)document.documentElement.dataset.theme=t}catch(e){}(function(){function f(){var z=Math.min(1,innerWidth/384,innerHeight/770);document.documentElement.style.setProperty("--z",z.toFixed(4))}f();addEventListener("resize",f)})()</script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#140f0b">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1459,6 +1459,7 @@ body.synOn #toast{top:calc(env(safe-area-inset-top,0px) + 60px)!important;z-inde
 .fixOk{height:54px;border-radius:18px;background:var(--md-pri,#ffb000)!important;color:var(--md-onPri,#111)!important;font-size:17px!important;font-weight:800!important}
 .fixTip{font-size:12px;opacity:.5;text-align:center;line-height:1.4}
 </style>
+<link rel="stylesheet" href="immersiv.css">
 </head>
 <body>
 <canvas id="fx" aria-hidden="true"></canvas>
@@ -1807,7 +1808,7 @@ body.synOn #toast{top:calc(env(safe-area-inset-top,0px) + 60px)!important;z-inde
     </div>
     <div class="blk">
       <div class="bh">Bra att veta</div>
-      <div class="note" style="margin-top:0"><b>Första gången</b> hämtas AI-modellerna (ca 190 MB), så använd wifi. De sparas på telefonen.<br><br><b>Tonart och tempo är oberoende.</b> Tempot ändrar aldrig tonhöjden.<br><br><b>Loop:</b> tryck A–B vid start, igen vid slut, en tredje gång för att stänga av.<br><br><b>Dubbeltryck</b> på ett vred eller reglage återställer det.<br><br><b>Tangentbord:</b> mellanslag spelar/pausar, ← → hoppar 5 s, ↑ ↓ ändrar tonart, N/P byter låt, L loopar, S öppnar scenläge.</div>
+      <div class="note" style="margin-top:0"><b>Första gången</b> hämtas AI-modellerna (ca 290 MB), så använd wifi. De sparas på telefonen.<br><br><b>Tonart och tempo är oberoende.</b> Tempot ändrar aldrig tonhöjden.<br><br><b>Loop:</b> tryck A–B vid start, igen vid slut, en tredje gång för att stänga av.<br><br><b>Dubbeltryck</b> på ett vred eller reglage återställer det.<br><br><b>Tangentbord:</b> mellanslag spelar/pausar, ← → hoppar 5 s, ↑ ↓ ändrar tonart, N/P byter låt, L loopar, S öppnar scenläge.</div>
     </div>
   </div>
 </div>
@@ -2226,21 +2227,21 @@ function pvPair(A,B,r,T,onP){
    i bitar om ~6 s → spektrogram → nätet plockar ut sången → tillbaka
    till ljud. Musik = original − sång.                                */
 const F3={};
-function fft3(re,im,inv){                      /* FFT för N = 3·2^k (6144) */
-  const N=re.length,M=N/3;let S=F3[N];
+function fft3(re,im,inv){                      /* FFT för N = r·2^k, r = 3, 5 eller 15 (6144, 5120, 7680) */
+  const N=re.length;let S=F3[N];
   if(!S){
-    S=F3[N]={c:new Float64Array(N),s:new Float64Array(N),r:[0,1,2].map(()=>new Float64Array(M)),i:[0,1,2].map(()=>new Float64Array(M))};
+    let R=N;while(R%2===0)R/=2;const M=N/R,mk=()=>Array.from({length:R},()=>new Float64Array(M));
+    S=F3[N]={R,M,c:new Float64Array(N),s:new Float64Array(N),r:mk(),i:mk()};
     for(let k=0;k<N;k++){S.c[k]=Math.cos(2*Math.PI*k/N);S.s[k]=-Math.sin(2*Math.PI*k/N);}
   }
-  const sg=inv?-1:1,r0=S.r[0],i0=S.i[0],r1=S.r[1],i1=S.i[1],r2=S.r[2],i2=S.i[2],C=S.c,Sn=S.s;
-  for(let m=0,j=0;m<M;m++,j+=3){r0[m]=re[j];i0[m]=sg*im[j];r1[m]=re[j+1];i1[m]=sg*im[j+1];r2[m]=re[j+2];i2[m]=sg*im[j+2];}
-  fft(r0,i0,false);fft(r1,i1,false);fft(r2,i2,false);
-  const sc=inv?1/N:1;
-  for(let k=0;k<N;k++){
-    const km=k%M,k2=(2*k)%N,c1=C[k],s1=Sn[k],c2=C[k2],s2=Sn[k2],a1=r1[km],b1=i1[km],a2=r2[km],b2=i2[km];
-    re[k]=(r0[km]+a1*c1-b1*s1+a2*c2-b2*s2)*sc;
-    im[k]=sg*(i0[km]+a1*s1+b1*c1+a2*s2+b2*c2)*sc;
+  const sg=inv?-1:1,R=S.R,M=S.M,C=S.c,Sn=S.s,sc=inv?1/N:1;
+  for(let q=0;q<R;q++){const a=S.r[q],b=S.i[q];for(let m=0,j=q;m<M;m++,j+=R){a[m]=re[j];b[m]=sg*im[j];}fft(a,b,false);}
+  re.fill(0);im.fill(0);
+  for(let q=0;q<R;q++){
+    const a=S.r[q],b=S.i[q];
+    for(let k=0,w=0,m=0;k<N;k++){const c=C[w],d=Sn[w],x=a[m],y=b[m];re[k]+=x*c-y*d;im[k]+=x*d+y*c;w+=q;if(w>=N)w-=N;if(++m===M)m=0;}
   }
+  for(let k=0;k<N;k++){re[k]*=sc;im[k]*=sg*sc;}
 }
 function resample(x,from,to){
   if(from===to)return x;
@@ -2271,7 +2272,7 @@ async function mdx(m){
   const sess=await mk(m.ep);
   const inName=sess.inputNames[0],outName=sess.outputNames[0];
   const L=resample(m.L,sr0,SR),R=resample(m.R,sr0,SR),n=L.length;
-  const NF=6144,HOP=1024,T=256,CH=HOP*(T-1),OV=16384,HALF=NF/2,FT=dimf*T,step=CH-OV;
+  const NF=m.nf||6144,HOP=1024,T=256,CH=HOP*(T-1),OV=16384,HALF=NF/2,FT=dimf*T,step=CH-OV;
   const win=hann(NF),env=new Float64Array(NF+CH);
   for(let t=0;t<T;t++)for(let i=0;i<NF;i++)env[t*HOP+i]+=win[i]*win[i];
   const starts=[];for(let s=0;s<Math.max(1,n-OV);s+=step)starts.push(s);
@@ -2313,7 +2314,9 @@ async function mdx(m){
   }
   const t0=Date.now();
   for(let ci=0;ci<starts.length;ci++){
-    const st=starts[ci],Y=await infer(sess,spec(st));
+    const st=starts[ci];let quiet=false;
+    if(m.kara){let pk=0;for(let i=st;i<Math.min(n,st+CH);i+=5){const v=Math.abs(L[i])+Math.abs(R[i]);if(v>pk)pk=v;}quiet=pk<.004;}   /* ingen sång här: hoppa över */
+    const Y=quiet?new Float32Array(4*FT):await infer(sess,spec(st));
     aL.fill(0);aR.fill(0);
     for(let t=0;t<T;t++){
       zre.fill(0);zim.fill(0);
@@ -2339,11 +2342,13 @@ async function mdx(m){
       if(b>a){const vL=pL.slice(a,b),vR=pR.slice(a,b);self.postMessage({type:"mdxPart",id,a,vL,vR},[vL.buffer,vR.buffer]);}
     }
     const done=ci+1,eta=Math.round((Date.now()-t0)/done*(starts.length-done)/1000);
-    say(done/starts.length*97,"AI tar bort sången",{ci:done,total:starts.length,eta});
+    say(done/starts.length*97,m.kara?"AI skiljer på rösterna":"AI tar bort sången",{ci:done,total:starts.length,eta});
   }
   try{if(sess.release)await sess.release();}catch(e){}
   const n0=m.L.length;let qL=pL,qR=pR;
   if(sr0!==SR){qL=resample(pL,SR,sr0);qR=resample(pR,SR,sr0);}
+  if(m.kara){if(qL.length!==n0){const a=new Float32Array(n0),b=new Float32Array(n0);a.set(qL.subarray(0,n0));b.set(qR.subarray(0,n0));qL=a;qR=b;}
+    self.postMessage({type:"mdxDone",id,korL:qL,korR:qR,secs:(Date.now()-tStart)/1000},[qL.buffer,qR.buffer]);return;}
   if(m.clean&&m.prim==="voc"){say(97,"Putsar bort sångrester");const c=cleanVoc(m.L,m.R,qL,qR,m.clean);qL=c.L;qR=c.R;}
   const instL=new Float32Array(n0),instR=new Float32Array(n0),vocL=new Float32Array(n0),vocR=new Float32Array(n0);
   const mN=Math.min(n0,qL.length),isV=m.prim==="voc";
@@ -2751,6 +2756,8 @@ const NOTE=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
 const LS={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v);}catch(e){return d;}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 function fmtDur(s){s=Math.round(s);return s>=90?Math.round(s/60)+" min":s+" s";}
+/* nya gränssnittet (immersiv.js) fyller i de här */
+const V2={on:LS.get("ks_v2",true),gain:(ch)=>ch==="inst"?1:0,job(){},say(){},changed(){},song(){},sections:null};
 let _tt=0;
 function toast(msg,kind){const el=$("toast");el.textContent=msg;el.className="";void el.offsetWidth;el.className="on "+(kind||"");clearTimeout(_tt);_tt=setTimeout(()=>{el.className="";},3400);}
 function setSt(id,html,cls){const e=$(id);e.className="status "+(cls||"");e.innerHTML=html;}
@@ -2862,7 +2869,7 @@ function getAC(resume){
     try{AC=new Ctx({sampleRate:44100});}catch(e){AC=new Ctx();}   /* 44,1 kHz = musikens och AI-modellens takt */
     try{if(navigator.audioSession)navigator.audioSession.type="playback";}catch(e){}
     bus=AC.createGain();outBus=AC.createGain();outBus.connect(AC.destination);bus.connect(outBus);
-    taps={inst:AC.createGain(),voc:AC.createGain()};      /* för spakarna: varje kanal före volymen */
+    taps={inst:AC.createGain(),voc:AC.createGain(),kor:AC.createGain()};      /* för spakarna: varje kanal före volymen */
     loadShifter();
     vizAn=AC.createAnalyser();vizAn.fftSize=256;vizAn.smoothingTimeConstant=.78;bus.connect(vizAn);
   }
@@ -3028,12 +3035,12 @@ bindFiles("fiAdd",addFiles);
   z.addEventListener("drop",e=>{e.preventDefault();if(e.dataTransfer.files&&e.dataTransfer.files.length)addFiles(e.dataTransfer.files);});
 })();
 function recStatus(rec){
-  if(bg.id===rec.id)return{t:"⏳ "+(bg.label||"förbereds")+(bg.p?" "+bg.p+"%":""),c:"run"};
-  if(rec===cur&&(preparing||ai.state==="run"||syncBusy))return{t:"⏳ förbereds",c:"run"};
+  if(bg.id===rec.id)return{t:""+(bg.label||"förbereds")+(bg.p?" "+bg.p+"%":""),c:"run"};
+  if(rec===cur&&(preparing||ai.state==="run"||syncBusy))return{t:"förbereds",c:"run"};
   if(rec.mono)return{t:"mono — sången kan inte tas bort",c:""};
   if(rec.err)return{t:"✗ "+rec.err,c:"err"};
-  const a=rec.hasStems?"🧠 sång bort":sepMode==="ai"?"väntar på AI":"snabbläge";
-  const l=rec.lyrState==="synced"?" · ♫ text i takt":rec.lyrState==="rough"?" · ♫ text väntar":"";
+  const a=rec.hasStems?"sång bort":sepMode==="ai"?"väntar på AI":"snabbläge";
+  const l=rec.lyrState==="synced"?" · text i takt":rec.lyrState==="rough"?" · text väntar":"";
   return{t:a+l,c:rec.hasStems?"ok":""};
 }
 function renderLib(){
@@ -3045,7 +3052,7 @@ function renderLib(){
     const no=document.createElement("span");no.className="lNo";no.textContent=rec===cur?(playing?"▶":"●"):String(i+1);
     const mid=document.createElement("div");mid.className="lMid";
     mid.innerHTML='<b>'+esc(rec.title)+'</b><small class="'+st.c+'">'+(rec.artist?esc(rec.artist)+" · ":"")+(rec.dur?fmt(rec.dur)+" · ":"")+esc(st.t)+'</small>';
-    const del=document.createElement("button");del.className="iconBtn";del.textContent="🗑";del.title="Ta bort";
+    const del=document.createElement("button");del.className="iconBtn";del.innerHTML='<svg class="ic"><use href="#icX"/></svg>';del.title="Ta bort";
     del.onclick=e=>{e.stopPropagation();removeSong(rec);};
     r.onclick=()=>{closeSheet();if(rec!==cur)openSong(rec.id,{play:true});};
     r.append(no,mid,del);frag.appendChild(r);
@@ -3126,11 +3133,53 @@ async function openSong(id,o){
     hardReset();cur=null;renderLib();updateAll();toast("Kunde inte öppna låten: "+(e.message||e),"e");
   }
 }
+/* huvudsång = sången − kören. Summan är exakt den bortplockade sången. */
+function installKor(kL,kR){
+  const vL=base.voc.L,vR=base.voc.R,n=vL.length,a=new Float32Array(n),b=new Float32Array(n);
+  for(let i=0;i<n;i++){a[i]=vL[i]-kL[i];b[i]=vR[i]-kR[i];}
+  baseBufs.kor=makeBuf([kL,kR]);baseBufs.lead=makeBuf([a,b]);
+}
+/* delar den bortplockade sången i huvudsång och kör (egen AI-modell). Görs en gång per låt. */
+async function splitVoices(ask){
+  const rec=cur;if(!rec||!buf||!analyzed||!stereo||rec.instr||rec.kor||ai.state!=="done"||fgBusy())return false;
+  const mySong=songId,my={cancel:null},n=base.voc.L.length;bgCancel();fg=my;
+  jobShow(0,"Skiljer huvudsång från kör","",true);
+  try{
+    let pk=1e-4;const vL=base.voc.L,vR=base.voc.R;for(let i=0;i<n;i+=3)pk=Math.max(pk,Math.abs(vL[i]),Math.abs(vR[i]));
+    const a=new Float32Array(n),b=new Float32Array(n);for(let i=0;i<n;i++){a[i]=vL[i]/pk;b[i]=vR[i]/pk;}
+    const out=await aiRun(a,b,buf.sampleRate,{kara:true,ask,alive:()=>mySong===songId&&fg===my,setCancel:c=>{my.cancel=c;},onTier:()=>jobShow(0,"Skiljer huvudsång från kör","",true),onP:m=>{
+      if(m.dl!=null)jobShow(m.dl*100,"Hämtar kör-modellen",m.mb+" MB, bara första gången",true);
+      else jobShow(m.p,"Skiljer huvudsång från kör",m.eta>0?"Ca "+fmtDur(m.eta)+" kvar":"",true);}});
+    if(mySong!==songId)return false;
+    const kL=out.res.korL,kR=out.res.korR,w=Math.round(buf.sampleRate*4);let tot=0,top=0;
+    for(let i=0;i<n;i+=w){let e=0;for(let j=i;j<Math.min(n,i+w);j+=4)e+=kL[j]*kL[j]+kR[j]*kR[j];if(e>top)top=e;}
+    let vt=0,vn=0;for(let i=0;i<n;i+=w){let e=0;for(let j=i;j<Math.min(n,i+w);j+=4)e+=a[j]*a[j]+b[j]*b[j];if(e>vt)vt=e;}
+    if(top<vt*.03)rec.kor="none";                            /* nästan tyst överallt: låten har ingen kör */
+    else{
+      for(let i=0;i<n;i++){kL[i]*=pk;kR[i]*=pk;}
+      installKor(kL,kR);rec.kor="ok";gen++;renderCache=null;switchVersion(baseVersion());if(paramsKey()!=="0|1.00")applyVersion();
+      const st=await DB.get("stems",rec.id);
+      if(st){const q=x=>{const o=new Int16Array(n);for(let i=0;i<n;i++)o[i]=Math.max(-32767,Math.min(32767,Math.round(x[i]*32767)));return o;};st.kL=q(kL);st.kR=q(kR);
+        try{await DB.put("stems",st,rec.id);}catch(e){console.warn(e);toast("Lagringen är full, kören sparas inte","e");}}
+    }
+    saveRec(rec,true);return true;
+  }catch(e){
+    if(mySong===songId&&!e.cancel){console.error(e);V2.say(e.wifi?"Kör-modellen hämtas när du är på wifi.":"Kunde inte skilja på rösterna: "+(e.message||e));}
+    return false;
+  }finally{if(fg===my)fg=null;if(mySong===songId){jobHide();V2.changed();}}
+}
+/* gör om allt från originalfilen med den bästa modellen */
+function redoSong(){
+  const rec=cur;if(!rec||fgBusy())return;const id=rec.id;
+  rec.hasStems=false;rec.kor="";rec.err="";saveRec(rec,true);hardReset();cur=null;openSong(id);
+}
 function installCached(rec,st){
   const n=st.n,oL=base.orig.L,oR=base.orig.R,vL=new Float32Array(n),vR=new Float32Array(n),iL=new Float32Array(n),iR=new Float32Array(n),k=1/32767;
   for(let i=0;i<n;i++){const a=st.L[i]*k,b=st.R[i]*k;vL[i]=a;vR[i]=b;iL[i]=oL[i]-a;iR[i]=oR[i]-b;}
   ana=rec.ana;base.inst={L:iL,R:iR};base.voc={L:vL,R:vR};
   baseBufs={inst:makeBuf([iL,iR]),voc:makeBuf([vL,vR])};
+  if(st.kL&&rec.kor==="ok"){const kL=new Float32Array(n),kR=new Float32Array(n);for(let i=0;i<n;i++){kL[i]=st.kL[i]*k;kR[i]=st.kR[i]*k;}installKor(kL,kR);}
+  else if(rec.kor==="ok")rec.kor="";
   computeFill();
   gen++;analyzed=true;renderCache=null;ver=baseVersion();lastChord=-2;
   ai=AI0();ai.state="done";ai.secs=rec.aiSecs||0;ai.how=rec.aiHow||"";ai.front=1;
@@ -3166,7 +3215,7 @@ function computePeaks(){
 /* ── versioner: tonart/tempo förberäknas, spelas alltid i hastighet 1 ── */
 function paramsKey(){return semi+"|"+tempo.toFixed(2);}
 function baseVersion(){
-  const v={key:"0|1.00",T:1,bufs:analyzed?{inst:baseBufs.inst,voc:baseBufs.voc}:{orig:buf},click:null};
+  const v={key:"0|1.00",T:1,bufs:analyzed?{inst:baseBufs.inst,voc:baseBufs.lead||baseBufs.voc,kor:baseBufs.kor}:{orig:buf},click:null};
   if(analyzed)v.click=makeClick(1);
   return v;
 }
@@ -3179,7 +3228,7 @@ function makeClick(T){
   });
   return b;
 }
-function liveVersion(){return{key:"live",T:tempo,live:true,bufs:analyzed?{inst:baseBufs.inst,voc:baseBufs.voc}:{orig:buf},click:analyzed?makeClick(1):null};}
+function liveVersion(){return{key:"live",T:tempo,live:true,bufs:analyzed?{inst:baseBufs.inst,voc:baseBufs.lead||baseBufs.voc,kor:baseBufs.kor}:{orig:buf},click:analyzed?makeClick(1):null};}
 function schedPos(){if(!playing||!ver)return pos;let t=startSong+(AC.currentTime-startCtx)*ver.T;if(loopOn&&loopB>loopA&&t>=loopB)t=loopA+((t-loopA)%(loopB-loopA));return clamp(t,0,buf.duration);}
 function liveChange(){
   updateKnobLabels();if(!buf)return;
@@ -3200,7 +3249,7 @@ function liveChange(){
   $("busy").hidden=true;
   vTimer=setTimeout(applyVersion,1800);                    /* finare version i bakgrunden när du slutat vrida */
 }
-function scheduleVersion(){clearTimeout(vTimer);$("busy").hidden=false;$("busy").textContent="⏳ Justerar";vTimer=setTimeout(applyVersion,380);}
+function scheduleVersion(){clearTimeout(vTimer);$("busy").hidden=false;$("busy").textContent="Justerar";vTimer=setTimeout(applyVersion,380);}
 async function applyVersion(){
   if(!buf||preparing)return;
   const key=paramsKey();
@@ -3211,12 +3260,12 @@ async function applyVersion(){
   renderBusy=true;$("busy").hidden=false;$("busy").textContent="Finputsar";
   const myGen=gen,r=Math.pow(2,semi/12),T=tempo;
   try{
-    const src=analyzed?[base.inst.L,base.inst.R,base.voc.L,base.voc.R]:[base.orig.L,base.orig.R];
+    const kb=analyzed&&baseBufs.kor,src=analyzed?[base.inst.L,base.inst.R,...(kb?[baseBufs.lead.getChannelData(0),baseBufs.lead.getChannelData(1),kb.getChannelData(0),kb.getChannelData(1)]:[base.voc.L,base.voc.R])]:[base.orig.L,base.orig.R];
     const copies=src.map(a=>a.slice());
     const res=await dsp("render",{chans:copies,r,T},copies.map(a=>a.buffer),p=>{$("busy").textContent="Finputsar "+p+" %";});
     if(myGen===gen){
       const o=res.chans;
-      const v={key,T,bufs:analyzed?{inst:makeBuf([o[0],o[1]]),voc:makeBuf([o[2],o[3]])}:{orig:makeBuf([o[0],o[1]])},click:null};
+      const v={key,T,bufs:analyzed?{inst:makeBuf([o[0],o[1]]),voc:makeBuf([o[2],o[3]]),kor:o[5]?makeBuf([o[4],o[5]]):null}:{orig:makeBuf([o[0],o[1]])},click:null};
       if(analyzed)v.click=makeClick(T);
       renderCache={key,ver:v};
       if(paramsKey()===key)switchVersion(v);
@@ -3273,7 +3322,7 @@ function fillCurve(t,T){                                   /* från låttid t ti
 }
 
 /* ── uppspelning ── */
-function effGain(ch){const any=solo.voc||solo.inst||solo.click;if(any)return solo[ch]?mix[ch]:0;return mute[ch]?0:mix[ch];}
+function effGain(ch){if(V2.on&&ch!=="click")return V2.gain(ch,ver?schedPos():0);if(ch==="kor")ch="voc";const any=solo.voc||solo.inst||solo.click;if(any)return solo[ch]?mix[ch]:0;return mute[ch]?0:mix[ch];}
 function gainFor(ch){return ch==="orig"?1:effGain(ch);}
 function applyGains(){if(!nodes)return;nodes.forEach(n=>{n.g.gain.setTargetAtTime(gainFor(n.ch),AC.currentTime,.015);if(n.g2)n.g2.gain.setTargetAtTime(fillAmt(),AC.currentTime,.05);});}
 let latX=LS.get("ks_latx",0);                             /* uppmätt extra fördröjning utöver det telefonen rapporterar */
@@ -3305,7 +3354,7 @@ function startAt(t){
   t=clamp(t,0,Math.max(0,buf.duration-.05));
   if(loopOn&&(t<loopA||t>=loopB))t=loopA;
   const T=ver.T;
-  const chans=analyzed?[["inst",ver.bufs.inst],["voc",ver.bufs.voc],["click",ver.click]]:[["orig",ver.bufs.orig]];
+  const chans=analyzed?[["inst",ver.bufs.inst],["voc",ver.bufs.voc],["kor",ver.bufs.kor],["click",ver.click]]:[["orig",ver.bufs.orig]];
   const when=A.currentTime+.03;nodes=[];
   chans.forEach(([ch,b])=>{
     if(!b)return;
@@ -3314,7 +3363,7 @@ function startAt(t){
     if(loopOn){s.loop=true;s.loopStart=loopA/bs;s.loopEnd=loopB/bs;}
     const g=A.createGain();g.gain.value=gainFor(ch);
     s.connect(g);g.connect(bus);
-    if(taps&&ch!=="click")s.connect(ch==="voc"?taps.voc:taps.inst);
+    if(taps&&ch!=="click")s.connect(ch==="voc"?taps.voc:ch==="kor"?taps.kor:taps.inst);
     let f2=null,g2=null;
     if(ch==="inst"&&fill){                                 /* parallell väg: lyftet där sången var */
       f2=A.createGain();g2=A.createGain();g2.gain.value=fillAmt();
@@ -3499,7 +3548,7 @@ function frame(){
     refreshUI(t,false);
     if((fc&63)===0&&autoNext&&buf.duration-t<25){const n=neighbor(1);if(n)preload(n);}
   }
-  if(!document.hidden)drawScope(t);
+  if(!document.hidden&&!V2.on)drawScope(t);
   if(coachOn&&mic&&(fc&1))coachStep(t);
   requestAnimationFrame(frame);
 }
@@ -3507,11 +3556,12 @@ function frame(){
 /* ── jobbkortet: visar vad som händer med den öppna låten ── */
 let fg=null;                                     /* pågående tungt jobb för öppna låten: {cancel} */
 function jobShow(p,label,sub,canCancel){
+  V2.job({p,label,sub,x:canCancel});
   $("jobCard").hidden=false;$("jobF").style.width=p+"%";$("jobP").textContent=Math.round(p)+"%";
   if(label)$("jobL").textContent=label;if(sub!=null)$("jobSub").textContent=sub;
   if(canCancel!==undefined)$("jobX").hidden=!canCancel;
 }
-function jobHide(){$("jobCard").hidden=true;}
+function jobHide(){$("jobCard").hidden=true;V2.job(null);}
 function cancelFg(){const f=fg;fg=null;if(f&&f.cancel)f.cancel();}
 $("jobX").onclick=()=>{cancelFg();jobHide();toast("Avbrutet");};
 
@@ -3609,7 +3659,7 @@ bindFile("fiInst",async f=>{
     for(let i=0;i<n;i++){vL[i]=oL[i]-iL[i];vR[i]=oR[i]-iR[i];}
     cancelFg();installStems(iL,iR,vL,vR);
     ai=AI0();ai.state="done";ai.how="egen instrumental";ai.front=1;jobHide();
-    cur.ana=ana;cur.aiSecs=0;cur.aiHow=ai.how;cur.segs=null;await saveStems(cur,vL,vR);
+    cur.ana=ana;cur.aiSecs=0;cur.aiHow=ai.how;cur.segs=null;cur.kor="";await saveStems(cur,vL,vR);
     closeSheet();aiStatus();updateAll();renderLib();
     if(Math.abs(ib.duration-buf.duration)>1.5)toast("Instrumentalen skiljer "+Math.round(Math.abs(ib.duration-buf.duration))+" s i längd — kontrollera synken","e");
     else toast("Instrumental laddad ✓ Karaoke är nu helt sångfritt","s");
@@ -3622,6 +3672,13 @@ const ORT_BASE=window.KS_ORT_BASE||"https://cdn.jsdelivr.net/npm/onnxruntime-web
 const HF="https://huggingface.co/";
 const MODEL={file:"UVR_MDXNET_1_9703.onnx",dimf:2048,comp:1.03,prim:"voc",size:29704436,min:2e7,
   urls:["./UVR_MDXNET_1_9703.onnx",HF+"seanghay/uvr_models/resolve/main/UVR_MDXNET_1_9703.onnx"]};
+const UVR=HF+"seanghay/uvr_models/resolve/main/";
+/* större och renare: används när grafikkortet räknar. Mätt på 4 låtar med facit: ca 1 dB renare på 3 av dem */
+const BEST={file:"Kim_Vocal_2.onnx",dimf:3072,nf:7680,comp:1.009,prim:"voc",size:66759214,min:6e7,urls:[UVR+"Kim_Vocal_2.onnx"]};
+/* delar upp den bortplockade sången i huvudsång och kör */
+const KARA={file:"UVR_MDXNET_KARA_2.onnx",dimf:2048,nf:5120,comp:1,prim:"kor",kara:1,size:52786726,min:5e7,urls:[UVR+"UVR_MDXNET_KARA_2.onnx"]};
+const gpuBad=f=>LS.get("ks_gpu_bad",0)||LS.get("ks_gpu_bad:"+f,0);
+const gpuUse=()=>useGpu&&!!navigator.gpu;
 const WHB=HF+"csukuangfj/sherpa-onnx-whisper-base/resolve/main/";
 const WHM={enc:{file:"base-encoder.int8.onnx",size:29120534,min:2.5e7,urls:["./base-encoder.int8.onnx",WHB+"base-encoder.int8.onnx"]},
            dec:{file:"base-decoder.int8.onnx",size:130672026,min:1e8,urls:["./base-decoder.int8.onnx",WHB+"base-decoder.int8.onnx"]},
@@ -3654,7 +3711,7 @@ let prefetching=false;
 async function prefetchModels(){
   if(prefetching||onCell()||navigator.onLine===false)return;
   prefetching=true;
-  try{for(const a of [MODEL,WHM.tok,WHM.enc,WHM.dec]){if(onCell())break;if(!(await isCached(a))){try{await fetchAsset(a);}catch(e){break;}}}}
+  try{for(const a of [...(gpuUse()&&!gpuBad(BEST.file)?[BEST]:[MODEL]),WHM.tok,WHM.enc,WHM.dec,KARA]){if(onCell())break;if(!(await isCached(a))){try{await fetchAsset(a);}catch(e){break;}}}}
   finally{prefetching=false;}
 }
 async function fetchAssetRaw(a,onP){
@@ -3692,29 +3749,31 @@ function aiStatus(){
 }
 /* kör nätet på (L,R). Provar grafikkort → flera trådar → en tråd tills något fungerar. */
 async function aiRun(L,R,sr,h){
-  if(!(await okToFetch([MODEL],!!h.ask)))throw WIFI();
-  const model=await fetchAsset(MODEL,p=>h.onP&&h.onP({dl:p}));
-  if(h.alive&&!h.alive())throw Object.assign(new Error("Avbruten"),{cancel:true});
-  const th=isoThreads(),tiers=[];
-  if(useGpu&&navigator.gpu&&!LS.get("ks_gpu_bad",0))tiers.push({ep:"webgpu",threads:th,validate:!LS.get("ks_gpu_ok",0)});
-  if(th>1)tiers.push({ep:"wasm",threads:th});
-  tiers.push({ep:"wasm",threads:1});
+  const th=isoThreads(),tiers=[],mods=h.kara?[KARA]:[BEST,MODEL];
+  if(gpuUse())for(const md of mods)if(!gpuBad(md.file))tiers.push({md,ep:"webgpu",threads:th,validate:!LS.get("ks_gpu_ok:"+md.file,0)});
+  const cpu=mods[mods.length-1];
+  if(th>1)tiers.push({md:cpu,ep:"wasm",threads:th});
+  tiers.push({md:cpu,ep:"wasm",threads:1});
   let lastErr=null;
   for(const tier of tiers){
+    const md=tier.md;let model;
+    if(!(await okToFetch([md],!!h.ask)))throw WIFI();
+    try{model=await fetchAsset(md,p=>h.onP&&h.onP({dl:p,mb:Math.round(md.size/1e6)}));}catch(e){lastErr=e;if(md!==cpu)continue;throw e;}
+    if(h.alive&&!h.alive())throw Object.assign(new Error("Avbruten"),{cancel:true});
     if(h.onTier)h.onTier(tier);
-    const job=oneShot({type:"mdx",L:L.slice(),R:R.slice(),sr,model:model.slice(0),dimf:MODEL.dimf,comp:MODEL.comp,prim:MODEL.prim,ep:tier.ep,threads:tier.threads,
-      validate:!!tier.validate,clean:LS.get("ks_clean",true)?1:0,parts:!!h.onPart&&MODEL.prim==="voc",ortBase:ORT_BASE},null,
+    const job=oneShot({type:"mdx",L:L.slice(),R:R.slice(),sr,model:model.slice(0),dimf:md.dimf,nf:md.nf,comp:md.comp,prim:md.prim,kara:md.kara,ep:tier.ep,threads:tier.threads,
+      validate:!!tier.validate,clean:LS.get("ks_clean",true)?1:0,parts:!!h.onPart&&md.prim==="voc",ortBase:ORT_BASE},null,
       {done:"mdxDone",limit:tier.ep==="webgpu"?75000:240000,onMsg:m=>{
         if(m.type==="progress"){if(h.onP)h.onP(m);}
         else if(m.type==="mdxPart"){if(h.onPart)h.onPart(m.a,m.vL,m.vR);}
-        else if(m.type==="gpuOk")LS.set("ks_gpu_ok",1);
+        else if(m.type==="gpuOk")LS.set("ks_gpu_ok:"+md.file,1);
       }});
     if(h.setCancel)h.setCancel(job.cancel);
     try{const res=await job.promise;return{res,ep:tier.ep,threads:tier.threads};}
     catch(e){
       if(e.cancel||(h.alive&&!h.alive()))throw Object.assign(e,{cancel:true});
       lastErr=e;console.warn("AI-nivå",tier,e);
-      if(tier.ep==="webgpu")LS.set("ks_gpu_bad",1);            /* grafikkortet prövas inte igen på den här enheten */
+      if(tier.ep==="webgpu")LS.set("ks_gpu_bad:"+tier.md.file,1);/* grafikkortet prövas inte igen på den här enheten */
     }
   }
   throw lastErr||new Error("okänt fel");
@@ -3740,18 +3799,18 @@ async function startAI(){
   if(!buf||!cur||!analyzed||!stereo||ai.state==="run"||cur.instr)return false;
   const rec=cur,myGen=gen,mySong=songId;let lastTier=null;
   bgCancel();
-  ai=AI0();ai.state="run";jobShow(0,"🧠 Hämtar AI-modellen…","30 MB — bara första gången",true);aiStatus();renderLib();
+  ai=AI0();ai.state="run";jobShow(0,"Hämtar AI-modellen…","Bara första gången",true);aiStatus();renderLib();
   const my={cancel:null};fg=my;
   try{
     const out=await aiRun(base.orig.L,base.orig.R,buf.sampleRate,{ask:true,
       alive:()=>mySong===songId&&fg===my,
       setCancel:c=>{my.cancel=c;},
-      onTier:t=>{lastTier=t;ai.front=0;early=t.ep==="webgpu"?earlyPlan(rec):null;jobShow(0,"🧠 Startar AI-motorn…","Du kan spela låten under tiden",true);},
+      onTier:t=>{lastTier=t;ai.front=0;early=t.ep==="webgpu"?earlyPlan(rec):null;jobShow(0,"Startar AI-motorn…","Du kan spela låten under tiden",true);},
       onPart:(a,vL,vR)=>{if(myGen===gen&&mySong===songId){applyPart(a,vL,vR);if(!early&&lastTier&&lastTier.ep==="webgpu")early=earlyPlan(rec);earlyTick(rec);}},
       onP:m=>{
-        if(m.dl!=null)jobShow(m.dl*100,"🧠 Hämtar AI-modellen…");
-        else if(m.total)jobShow(m.p,"🧠 AI tar bort sången… "+m.ci+"/"+m.total,m.eta>0?"Ca "+fmtDur(m.eta)+" kvar — början är redan klar att spela":"Snart klart",true);
-        else jobShow(m.p,"🧠 "+m.label+"…");
+        if(m.dl!=null)jobShow(m.dl*100,"Hämtar AI-modellen…",m.mb+" MB, bara första gången");
+        else if(m.total)jobShow(m.p,"AI tar bort sången… "+m.ci+"/"+m.total,m.eta>0?"Ca "+fmtDur(m.eta)+" kvar — början är redan klar att spela":"Snart klart",true);
+        else jobShow(m.p,""+m.label+"…");
       }});
     if(mySong!==songId)return false;
     const res=out.res;
@@ -3765,7 +3824,7 @@ async function startAI(){
     }else installStems(res.instL,res.instR,res.vocL,res.vocR);
     ai.state="done";ai.ep=out.ep;ai.threads=out.threads;ai.secs=res.secs;ai.how=howOf(out.ep,out.threads);ai.front=1;
     if(fg===my)fg=null;jobHide();lastWaveX=-1;
-    rec.ana=ana;rec.aiSecs=res.secs;rec.aiHow=ai.how;rec.segs=null;rec.err="";
+    rec.ana=ana;rec.aiSecs=res.secs;rec.aiHow=ai.how;rec.segs=null;rec.err="";rec.kor="";
     await saveStems(rec,base.voc.L,base.voc.R);
     aiStatus();updateAll();renderLib();
     toast("Sången är borta ✓ ("+fmtDur(res.secs)+")","s");
@@ -3774,7 +3833,7 @@ async function startAI(){
     if(fg===my)fg=null;
     if(mySong!==songId)return false;
     const front=ai.front;ai=AI0();ai.front=front;
-    if(e.wifi){ai.state="fail";ai.err="väntar på wifi (modellen är 30 MB)";toast("AI väntar på wifi — snabbversionen används så länge");}
+    if(e.wifi){ai.state="fail";ai.err="väntar på wifi för att hämta modellen";toast("AI väntar på wifi — snabbversionen används så länge");}
     else if(!e.cancel){console.error(e);ai.state="fail";ai.err=e.message||String(e);toast("AI-separeringen misslyckades — snabbversionen används","e");}
     jobHide();aiStatus();updateAll();renderLib();
     return false;
@@ -3786,7 +3845,7 @@ $("swFill").classList.toggle("on",fillOn);
 $("swFill").onclick=()=>{fillOn=!fillOn;LS.set("ks_fill",fillOn);$("swFill").classList.toggle("on",fillOn);applyGains();};
 $("swClean").classList.toggle("on",LS.get("ks_clean",true));
 $("swClean").onclick=()=>{const v=!LS.get("ks_clean",true);LS.set("ks_clean",v);$("swClean").classList.toggle("on",v);};
-$("swGpu").onclick=()=>{useGpu=!useGpu;LS.set("ks_gpu2",useGpu);LS.set("ks_gpu_bad",0);$("swGpu").classList.toggle("on",useGpu);};
+$("swGpu").onclick=()=>{useGpu=!useGpu;LS.set("ks_gpu2",useGpu);LS.set("ks_gpu_bad",0);[BEST,MODEL,KARA].forEach(x=>LS.set("ks_gpu_bad:"+x.file,0));$("swGpu").classList.toggle("on",useGpu);};
 
 /* ── AI som lyssnar på sången (Whisper) och lägger texten i takt ── */
 const LANGN={sv:"svenska",fi:"finska",en:"engelska",no:"norska",nn:"norska",da:"danska",de:"tyska",es:"spanska",fr:"franska",it:"italienska",pt:"portugisiska",nl:"nederländska",pl:"polska",ru:"ryska",et:"estniska"};
@@ -3912,7 +3971,7 @@ function earlyTick(rec){
 async function syncText(force){
   const rec=cur;if(!rec||!buf||syncBusy||rec.instr)return false;
   if(early&&early.rec===rec&&!early.dead&&!early.done){    /* gör klart den tidiga lyssningen först */
-    jobShow(90,"🎧 AI lyssnar klart…","",true);
+    jobShow(90,"AI lyssnar klart…","",true);
     for(let i=0;i<600&&early&&!early.done&&!early.dead;i++){if(!early.busy)earlyTick(rec);await new Promise(r=>setTimeout(r,500));}
     if(cur!==rec)return false;
   }
@@ -3921,20 +3980,20 @@ async function syncText(force){
   if(!analyzed||(stereo&&sepMode==="ai"&&ai.state!=="done"&&ai.state!=="fail")){lyrStatus();return false;}
   const mySong=songId,my={cancel:null};
   bgCancel();fg=my;syncBusy=true;lyrStatus();lastLyrKey="";renderLib();
-  jobShow(0,"🎧 AI lyssnar på sången…","",true);
+  jobShow(0,"AI lyssnar på sången…","",true);
   try{
     const audio=monoOf(base.voc.L,base.voc.R),sr=buf.sampleRate,alive=()=>mySong===songId&&fg===my;
     let r,segs=rec.segs,lang=rec.lang;
     const lg=effLang(lines);
     if(!segs||force||rec.segsLang!==lg){
       r=await asrRun(audio,sr,lines,lg,{ask:true,alive,setCancel:c=>{my.cancel=c;},onP:m=>{
-        if(m.dl!=null)jobShow(m.dl*100,"🎧 Hämtar lyssnar-AI…","160 MB — bara första gången. Använd wifi.",true);
-        else if(m.total)jobShow(m.p,"🎧 AI lyssnar på sången… "+m.ci+"/"+m.total,m.eta>0?"Ca "+fmtDur(m.eta)+" kvar":"Snart klart",true);
-        else jobShow(m.p,"🎧 "+m.label+"…","",true);
+        if(m.dl!=null)jobShow(m.dl*100,"Hämtar lyssnar-AI…","160 MB — bara första gången. Använd wifi.",true);
+        else if(m.total)jobShow(m.p,"AI lyssnar på sången… "+m.ci+"/"+m.total,m.eta>0?"Ca "+fmtDur(m.eta)+" kvar":"Snart klart",true);
+        else jobShow(m.p,""+m.label+"…","",true);
       }});
       segs=r.segs;lang=r.lang;
     }else{
-      jobShow(60,"🎧 Lägger texten i takt…","",true);
+      jobShow(60,"Lägger texten i takt…","",true);
       r=await syncRun(audio,sr,lines,segs,{setCancel:c=>{my.cancel=c;}});
     }
     if(mySong!==songId)return false;
@@ -3961,20 +4020,20 @@ async function syncText(force){
 /* ingen text alls: AI:n skriver det den hör */
 async function listenWrite(){
   const rec=cur;if(!rec||!buf||syncBusy)return;
-  if(!analyzed||(stereo&&sepMode==="ai"&&ai.state!=="done"&&ai.state!=="fail")){toast("Vänta tills sången är bortplockad (🧠)","e");return;}
+  if(!analyzed||(stereo&&sepMode==="ai"&&ai.state!=="done"&&ai.state!=="fail")){toast("Vänta tills sången är bortplockad","e");return;}
   const mySong=songId,my={cancel:null};
   bgCancel();fg=my;syncBusy=true;lyrStatus();renderLib();closeSheet();
-  jobShow(0,"🎧 AI lyssnar på sången…","",true);
+  jobShow(0,"AI lyssnar på sången…","",true);
   try{
     const r=await asrRun(monoOf(base.voc.L,base.voc.R),buf.sampleRate,null,langSel,{ask:true,alive:()=>mySong===songId&&fg===my,setCancel:c=>{my.cancel=c;},onP:m=>{
-      if(m.dl!=null)jobShow(m.dl*100,"🎧 Hämtar lyssnar-AI…","160 MB — bara första gången. Använd wifi.",true);
-      else if(m.total)jobShow(m.p,"🎧 AI lyssnar på sången… "+m.ci+"/"+m.total,m.eta>0?"Ca "+fmtDur(m.eta)+" kvar":"Snart klart",true);
-      else jobShow(m.p,"🎧 "+m.label+"…","",true);
+      if(m.dl!=null)jobShow(m.dl*100,"Hämtar lyssnar-AI…","160 MB — bara första gången. Använd wifi.",true);
+      else if(m.total)jobShow(m.p,"AI lyssnar på sången… "+m.ci+"/"+m.total,m.eta>0?"Ca "+fmtDur(m.eta)+" kvar":"Snart klart",true);
+      else jobShow(m.p,""+m.label+"…","",true);
     }});
     if(mySong!==songId)return;
     rec.segs=r.segs;rec.lang=r.lang;rec.segsLang=langSel;
     /* rätta ord som inte finns i språket (ordlista med 40 000 vanliga ord) */
-    jobShow(96,"🎧 Rättar orden…","",true);
+    jobShow(96,"Rättar orden…","",true);
     let lex=null;try{const lr=await fetch("lex/"+r.lang+".txt");if(lr.ok){const t=await lr.text();if(t.length>1e4&&t[0]!=="<")lex=t;}}catch(e){}
     try{const fx=await oneShot({type:"fix",segs:r.segs,lex},null,{done:"fixDone",limit:60000}).promise;if(fx&&fx.segs)r.segs=fx.segs;}catch(e){console.warn("rättning",e);}
     if(mySong!==songId)return;
@@ -3988,7 +4047,7 @@ async function listenWrite(){
     /* Whispers egna tider ligger i snitt 0,3 s för tidigt. Raderna läggs därför i takt på samma sätt
        som inklistrad text (mätt: 47 → 73 % av raderna inom 0,3 s). */
     try{
-      jobShow(97,"🎧 Lägger raderna i takt…","",true);
+      jobShow(97,"Lägger raderna i takt…","",true);
       const sr=await syncRun(monoOf(base.voc.L,base.voc.R),buf.sampleRate,got.map(g=>g.t),r.segs,{setCancel:c=>{my.cancel=c;}});
       if(mySong!==songId)return;
       if(sr&&sr.times&&sr.times.length===got.length)got.forEach((g,i)=>{const v=sr.times[i];if(isFinite(v))g.s=+v.toFixed(2);const q=sr.wt&&sr.wt[i];if(q&&q.w){g.w=q.w;g.e=q.e;}});
@@ -4355,7 +4414,9 @@ async function ensureWords(){
 function kick(){
   setTimeout(ensureWords,800);
   if(cur&&buf&&cur.lyrState==="rough"&&lyrics.length&&!cur.syncTried&&!syncBusy&&!fg&&!preparing&&ai.state!=="run")syncText().then(()=>pump());
-  else{lyrStatus();pump();}
+  else{lyrStatus();
+    if(cur&&buf&&V2.on&&!cur.kor&&ai.state==="done"&&!fgBusy()&&!cur.instr&&gpuUse()&&!gpuBad(KARA.file)&&!onCell())splitVoices().then(()=>pump());
+    else pump();}
 }
 
 /* ── resten av listan förbereds i bakgrunden, en låt i taget ── */
@@ -4460,7 +4521,7 @@ function lyricsChanged(save){
   lyrSorted=[...lyrics].sort((a,b)=>a.s-b.s);
   $("offV").textContent=(lyrOffset>0?"+":"")+lyrOffset.toFixed(2)+" s";
   $("sOffV").textContent=lyrOffset?"Texten flyttad "+(lyrOffset>0?"+":"")+lyrOffset.toFixed(2).replace(".",",")+" s":"";
-  lastActRow=-1;renderList();lastLyrKey="";if(buf)updLyrics(curT(),true);updateAll();lyrStatus();
+  lastActRow=-1;renderList();lastLyrKey="";if(buf)updLyrics(curT(),true);updateAll();lyrStatus();V2.changed();
   if(save!==false&&cur){
     cur.lyrics=lyrSorted.map(packLyr);cur.lyrOffset=lyrOffset;
     if(!cur.lyrics.length){cur.lyrState="none";cur.lyrInfo="";}
@@ -4509,6 +4570,7 @@ function useText(tx,src){
     if(l.length){lyrics=l;lyrOffset=0;cur.lyrState="synced";cur.lyrInfo=src||"text med egna tider";lyricsChanged();toast("Text med tider inläst ✓","s");return true;}
   }
   const lines=plainLines(tx);if(!lines.length){toast("Ingen text att använda","e");return false;}
+  {const sec=[];let h="";tx.split(/\r?\n/).forEach(x=>{const m=x.match(/^\s*\[([^\]]+)\]/);if(m)h=m[1].trim();if(x.replace(/^\s*(\[[^\]]*\]\s*)+/,"").trim())sec.push(h);});cur.sec=sec.some(Boolean)?sec:null;}   /* [Verse]/[Chorus] sparas som del av låten */
   lyrics=spreadLines(lines);lyrOffset=0;cur.lyrState="rough";cur.lyrInfo="";cur.syncTried=false;
   lyricsChanged();
   if(cur.instr){toast(lines.length+" rader — spela och tryck TAP när varje rad ska börja","s");setTimeout(()=>startTapSync(true),500);lyrStatus();return true;}
@@ -5024,7 +5086,8 @@ $("bRec").onclick=()=>{
 function mixDown(bufs,gains){
   const n=bufs[0].length,L=new Float32Array(n),R=new Float32Array(n);
   bufs.forEach((b,i)=>{const g=gains[i];if(!b||!g)return;const a=b.getChannelData(0),c=b.numberOfChannels>1?b.getChannelData(1):a,m=Math.min(n,b.length);
-    for(let j=0;j<m;j++){L[j]+=a[j]*g;R[j]+=c[j]*g;}});
+    if(typeof g==="function"){let v=g(0);const sr=b.sampleRate;for(let j=0;j<m;j++){if((j&255)===0)v+=(g(j/sr*ver.T)-v)*.12;L[j]+=a[j]*v;R[j]+=c[j]*v;}}
+    else for(let j=0;j<m;j++){L[j]+=a[j]*g;R[j]+=c[j]*g;}});
   return[L,R];
 }
 function suffix(){return(semi?" "+(semi>0?"+":"")+semi:"")+(tempo!==1?" "+Math.round(tempo*100)+"%":"");}
@@ -5032,7 +5095,7 @@ function needHQ(){if(ver&&ver.live){toast("Ljudet räknas fram med din tonart oc
 $("bExpInst").onclick=()=>{if(!analyzed||!ver||needHQ())return;const[L,R]=mixDown([ver.bufs.inst],[1]);dl(toWav(L,R,buf.sampleRate),($("inTitle").value||"karaoke")+" (musik"+suffix()+").wav");toast("Sparar musiken…","s");};
 $("bExpMix").onclick=()=>{
   if(!buf||!ver||needHQ())return;
-  const[L,R]=analyzed?mixDown([ver.bufs.inst,ver.bufs.voc,ver.click],[effGain("inst"),effGain("voc"),effGain("click")]):mixDown([ver.bufs.orig],[1]);
+  const[L,R]=analyzed?mixDown(V2.on?[ver.bufs.inst,ver.bufs.voc,ver.bufs.kor]:[ver.bufs.inst,ver.bufs.voc,ver.bufs.kor,ver.click],V2.on?["inst","voc","kor"].map(c=>t=>V2.gain(c,t)):[effGain("inst"),effGain("voc"),effGain("kor"),effGain("click")]):mixDown([ver.bufs.orig],[1]);
   dl(toWav(L,R,buf.sampleRate),($("inTitle").value||"karaoke")+" (min mix"+suffix()+").wav");toast("Sparar din mix…","s");
 };
 function toWav(L,R,sr){
@@ -5106,6 +5169,7 @@ function updateAll(){
   $("mixLocked").hidden=analyzed;$("mixMain").hidden=!analyzed;
   $("dotText").hidden=!(has&&cur&&lyrics.length&&cur.lyrState==="synced");
   if(!cur){$("scrEmpty").hidden=false;$("scrMain").hidden=true;}
+  V2.song();
   updateModes();updateLoopUI();aiStatus();
 }
 function setMediaSession(){
@@ -5375,7 +5439,7 @@ requestAnimationFrame(frame);
     if(ts-rT>400){rT=ts;scrR=elR(".screen");}
     (S[th]||dustScene)(ts);
   }
-  function loop(ts){if(!document.hidden){reels(ts);levers();dust(ts);}requestAnimationFrame(loop);}
+  function loop(ts){if(!document.hidden&&!V2.on){reels(ts);levers();dust(ts);}requestAnimationFrame(loop);}
   addEventListener("resize",size);size();requestAnimationFrame(loop);
   const sw=$("swFx");sw.classList.toggle("on",fxOn);
   sw.onclick=()=>{fxOn=!fxOn;LS.set("ks_fx",fxOn);sw.classList.toggle("on",fxOn);};
@@ -5493,5 +5557,7 @@ requestAnimationFrame(frame);
   document.body.classList.add("ready");
 })();
 </script>
+<script src="three.min.js" defer></script>
+<script src="immersiv.js" defer></script>
 </body>
 </html>
