@@ -2784,7 +2784,7 @@ const LS={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.par
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 function fmtDur(s){s=Math.round(s);return s>=90?Math.round(s/60)+" min":s+" s";}
 /* nya gränssnittet (immersiv.js) fyller i de här */
-const V2={on:LS.get("ks_v2",true),gain:(ch)=>ch==="inst"?1:0,job(){},say(){},changed(){},song(){},sections:null};
+const V2={claude:window.KS_CLAUDE||null,on:!!window.KS_CLAUDE||LS.get("ks_v2",true),gain:(ch)=>ch==="inst"?1:0,job(){},say(){},changed(){},song(){},sections:null};
 let _tt=0;
 function toast(msg,kind){const el=$("toast");el.textContent=msg;el.className="";void el.offsetWidth;el.className="on "+(kind||"");clearTimeout(_tt);_tt=setTimeout(()=>{el.className="";},3400);}
 function setSt(id,html,cls){const e=$(id);e.className="status "+(cls||"");e.innerHTML=html;}
@@ -3760,14 +3760,18 @@ async function prefetchModels(){
   finally{prefetching=false;}
 }
 async function fetchAssetRaw(a,onP){
+  if(window.KS_PARTS)a=Object.assign({},a,{urls:[KS_PARTS[a.file].u],size:KS_PARTS[a.file].size,min:KS_PARTS[a.file].size});     /* versionen inne i Claude: modellerna ligger i delar bredvid sidan */
   let cache=null;
   try{cache=await caches.open("ks-models-v1");const hit=await cache.match(a.file);if(hit){const ab=await hit.arrayBuffer();if(ab.byteLength>=a.min)return ab;}}catch(e){}
   let lastErr;
   for(const u of a.urls){
     try{
-      const r=await fetch(u);if(!r.ok)throw new Error("HTTP "+r.status);
-      const total=Math.max(+r.headers.get("content-length")||0,a.size),rd=r.body.getReader(),parts=[];let got=0;
-      for(;;){const{done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;if(onP)onP(Math.min(1,got/total),got);}
+      const parts=[];let got=0;
+      for(const x of [].concat(u)){
+        const r=await fetch(x);if(!r.ok)throw new Error("HTTP "+r.status);
+        const total=Array.isArray(u)?a.size:Math.max(+r.headers.get("content-length")||0,a.size),rd=r.body.getReader();
+        for(;;){const{done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;if(onP)onP(Math.min(1,got/total),got);}
+      }
       if(got<a.min||(parts[0]&&parts[0][0]===60))throw new Error("inte en modellfil");
       const out=new Uint8Array(got);let o=0;for(const p of parts){out.set(p,o);o+=p.length;}
       try{if(cache)await cache.put(a.file,new Response(out.slice(),{headers:{"content-type":"application/octet-stream"}}));}catch(e){}
@@ -4633,7 +4637,7 @@ function lrcTries(title,artist){
   add({q:(a+" "+t).trim()});add({track_name:t});
   return out.slice(0,5);
 }
-async function lrcSearch(params){const r=await fetch("https://lrclib.net/api/search?"+new URLSearchParams(params));if(!r.ok)throw new Error("HTTP "+r.status);return r.json();}
+async function lrcSearch(params){if(window.KS_PARTS)return[];const r=await fetch("https://lrclib.net/api/search?"+new URLSearchParams(params));if(!r.ok)throw new Error("HTTP "+r.status);return r.json();}
 async function fetchLyrics(silent){
   const rec=cur,title=$("inTitle").value.trim(),artist=$("inArtist").value.trim(),mySong=songId;
   if(!rec||!buf){if(!silent)toast("Öppna en låt först","e");return false;}
@@ -5152,7 +5156,7 @@ function toWav(L,R,sr){
   for(let i=0;i<n;i++){d[i*2]=clamp(L[i],-1,1)*32767;d[i*2+1]=clamp(R[i],-1,1)*32767;}
   return new Blob([b],{type:"audio/wav"});
 }
-function dl(blob,name){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);}
+function dl(blob,name){if(window.KS_SAVE)return KS_SAVE(blob,name);const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);}
 
 /* ── ark, scenläge, status ── */
 function openSheet(id){

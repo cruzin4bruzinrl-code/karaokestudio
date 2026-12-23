@@ -134,21 +134,30 @@ function dockH(){const h=G("vDock").offsetHeight;if(h!==dockH.v){dockH.v=h;el.st
 let layout=()=>{};
 
 /* ── förstå önskemålet: Gemini om nyckel finns, annars enkel ordtolkning ── */
+let talk={id:0,t:[]};
 const ask=t=>`Du är mixhjärnan i en karaokeapp. Användaren beskriver på svenska hur låten ska bli. Översätt till ändringar i mixen.
 Spår: lead=huvudsång (originalsångaren), kor=kör och stämmor, inst=all musik i ett enda spår (enskilda instrument kan INTE styras).
 Låtens rader (nummer: del: text):
 ${LN.map((l,i)=>i+": "+(cur.sec&&cur.sec.length===LN.length&&cur.sec[i]||(l.rep?"upprepas, troligen refräng":"-"))+(SEX[i]?" ["+{m:"man",k:"kvinna",b:"man och kvinna"}[SEX[i]]+(KSEX[i]&&split()&&KSEX[i]!==SEX[i]?", kör: "+(KSEX[i]==="m"?"man":"kvinna"):"")+"]":"")+": "+l.t).join("\n")||"0: hela låten, ingen text finns"}
 Nuvarande nivåer 0-100 per rad: ${JSON.stringify(Object.fromEntries(ST.map(([s])=>[s,plan()[s].map(x=>Math.round(x*100))])))}
 Tonart nu: ${semi} halvtoner (tillåtet -12 till 12, ett helt tonsteg = 2). Tempo nu: ${Math.round(tempo*100)} % (50-150).
-Regler: Där användaren själv ska sjunga är lead 0. Där originalet ska sjunga är lead 100. "Rösten", "sången" eller "rösterna" betyder både lead och kor om kören inte nämns för sig. Stöd eller "lite kvar" är 15-25. Inom hakparentes står vem som hörs sjunga raden. "Ta bort mannen" betyder lead 0 på mannens rader och lead 100 på kvinnans rader, och tvärtom. Står kören som man eller kvinna gäller samma sak för kor på de raderna. Ska användaren sjunga mannens del är det samma sak som att ta bort mannen. Ändra bara det som efterfrågas. rader är en lista med radnummer, eller "alla". Återställ betyder alla spår 100, ton 0, tempo 100. Går önskan inte att göra med dessa spår: förklara kort i svar och lämna andringar tom.
-Svara ENBART med JSON: {"svar":"en kort mening på svenska, du-tilltal, om vad som nu gäller","andringar":[{"spar":"lead","rader":[0,1],"niva":0}],"ton":null,"tempo":null}
+Regler: Där användaren själv ska sjunga är lead 0. Där originalet ska sjunga är lead 100. "Rösten", "sången" eller "rösterna" betyder både lead och kor om kören inte nämns för sig. Stöd eller "lite kvar" är 15-25. Inom hakparentes står vem som hörs sjunga raden. "Ta bort mannen" betyder lead 0 på mannens rader och lead 100 på kvinnans rader, och tvärtom. Står kören som man eller kvinna gäller samma sak för kor på de raderna. Ska användaren sjunga mannens del är det samma sak som att ta bort mannen. Ändra bara det som efterfrågas. rader är en lista med radnummer, eller "alla". Återställ betyder alla spår 100, ton 0, tempo 100. Går önskan inte att göra med dessa spår: förklara kort i svar och lämna andringar tom. Är önskan verkligen oklar: ställ en kort fråga i svar och ändra inget. Rättar användaren dig, utgå från samtalet hittills och gör om det som blev fel.
+Rättar användaren vem som sjunger en rad, fyll i sangare (m=man, k=kvinna, b=båda). Vill användaren höra ett ställe eller börja sjunga därifrån, sätt spela till radnumret.
+Samtalet hittills: ${JSON.stringify(talk.id===cur.id?talk.t:[])}
+Svara ENBART med JSON: {"svar":"en kort mening på svenska, du-tilltal, om vad som nu gäller","andringar":[{"spar":"lead","rader":[0,1],"niva":0}],"sangare":[{"rader":[2],"vem":"k"}],"ton":null,"tempo":null,"spela":null}
 Användarens önskan: ${JSON.stringify(t)}`;
 function apply(p){
   push();const P=plan();let n=0;
   for(const a of Array.isArray(p.andringar)?p.andringar:[]){const v=+a.niva;if(!P[a.spar]||!isFinite(v)||a.niva===null)continue;(Array.isArray(a.rader)?a.rader:[...P[a.spar].keys()]).forEach(i=>{i=+i;if(i>=0&&i<P[a.spar].length){P[a.spar][i]=cl(v/100);n++;}});}
   if(typeof p.ton==="number"&&isFinite(p.ton)){setKey(p.ton);n++;}
   if(typeof p.tempo==="number"&&isFinite(p.tempo)){setTem(p.tempo/100);n++;}
-  if(!n)hist.pop();did();return n;
+  if(!n)hist.pop();
+  const f=cur.voxFix&&cur.voxFix.length===LN.length?cur.voxFix:Array(LN.length).fill("");let sx=0;
+  for(const a of Array.isArray(p.sangare)?p.sangare:[])if("mkb".includes(a.vem)&&a.vem&&Array.isArray(a.rader))a.rader.forEach(i=>{if(i>=0&&i<f.length){f[i]=a.vem;sx=1;}});
+  if(sx){cur.voxFix=f;sexes();}
+  did();
+  if(typeof p.spela==="number"&&LN[p.spela]&&cur.lyrState==="synced"){seek(Math.max(0,LN[p.spela].s+lyrOffset-1.5));follow=true;if(!playing)togglePlay();}
+  return n;
 }
 function local(t){
   t=t.toLowerCase();const all=[...Array(n1()).keys()],ref=LN.length?all.filter(chor):[],ver=all.filter(i=>!ref.includes(i)),A=[],p={andringar:A,ton:null,tempo:null},said=[];
@@ -187,7 +196,14 @@ async function wish(t){
   G("vQ").value="";G("vQ").blur();busy=true;el.classList.add("think");put("Tolkar …","”"+t+"”");const id=cur.id;
   if(/(?<!\p{L})(man(nen|s|nens)?|mansröst\p{L}*|kill\p{L}*|kvinn\p{L}*|tjej\p{L}*|han|hon|honom|henne)(?!\p{L})/iu.test(t)&&LN.length&&!(cur.vox&&cur.vox.key===V2.voxKey())&&ai.state==="done"){put("Lyssnar efter vem som sjunger …","”"+t+"”");for(let i=0;voxBusy&&i<200;i++)await sleep(300);if(cur&&cur.id===id)await hearVoices(true);if(!cur||cur.id!==id){busy=false;el.classList.remove("think");idle();return;}}
   let p=null,src="";
-  if(gemKey){
+  const claude_=V2.claude&&await Promise.race([V2.claude,sleep(10000)]);
+  if(claude_){
+    const c=new AbortController(),k=setTimeout(()=>c.abort(),60000);
+    try{p=await claude_.json(ask(t),{signal:c.signal,cache:false});src="Tolkat av Claude";}
+    catch(e){console.warn("Claude",e);p=null;src=e&&e.code==="not_granted"?"Du har inte tillåtit Claude här, enkel tolkning användes":e&&e.code==="rate_limited"?"Din Claude-gräns är nådd just nu, enkel tolkning användes":"Claude svarade inte, enkel tolkning användes";}
+    clearTimeout(k);
+  }else if(V2.claude)src="Claude är inte ansluten här, enkel tolkning användes";
+  else if(gemKey){
     const c=new AbortController(),k=setTimeout(()=>c.abort(),30000);
     try{
       await gemModels();const tx=await gemCall({contents:[{parts:[{text:ask(t)}]}],generationConfig:{temperature:.1,responseMimeType:"application/json"}},c.signal);
@@ -197,10 +213,10 @@ async function wish(t){
   }else src="Enkel tolkning. Lägg in Gemini-nyckeln under Text för fri tolkning";
   busy=false;el.classList.remove("think");if(!cur||cur.id!==id){idle();return;}
   if(!p||typeof p!=="object")p=local(t);
-  LS.set("ks_wished",true);say(typeof p.svar==="string"?p.svar:"Klart.",src);apply(p);chips();
+  LS.set("ks_wished",true);if(talk.id!==cur.id)talk={id:cur.id,t:[]};talk.t.push({anvandaren:t,du:String(p.svar||"")});talk.t=talk.t.slice(-6);say(typeof p.svar==="string"?p.svar:"Klart.",src);apply(p);chips();
   if(navigator.vibrate)try{navigator.vibrate(12);}catch(e){}
 }
-const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+const SR=V2.claude?null:window.SpeechRecognition||window.webkitSpeechRecognition;
 if(SR){const m=G("vMic");m.hidden=false;let r=null;
   m.onclick=()=>{if(r){r.stop();return;}
     if(playing)pause();r=new SR();r.lang="sv-SE";r.interimResults=true;let tx="";
@@ -208,6 +224,11 @@ if(SR){const m=G("vMic");m.hidden=false;let r=null;
     r.onend=()=>{r=null;m.classList.remove("on");if(tx.trim())wish(tx);};
     r.onerror=e=>{if(e.error==="not-allowed")say("Mikrofonen är avstängd för appen.","Skriv i rutan i stället.");};
     try{r.start();m.classList.add("on");}catch(e){r=null;}};}
+
+if(V2.claude&&window.claude&&claude.use)claude.use("dictation").then(d=>{if(!d)return;const m=G("vMic");m.hidden=false;let on=false,base="";
+  d.onPartial(e=>{G("vQ").value=base+e.text;});d.onFinal(e=>{base+=e.text+" ";G("vQ").value=base;});
+  d.onState(e=>{on=e.state==="listening";m.classList.toggle("on",on);if(on&&playing)pause();});
+  m.onclick=()=>{if(on)d.stop().then(()=>wish(G("vQ").value)).catch(()=>{});else{base="";d.start().catch(e=>{if(e&&e.code==="not_granted")m.hidden=true;});}};}).catch(()=>{});
 
 /* ── knappar ── */
 function look(c){con=c;LS.set("ks_look",c);root.dataset.c=c;document.querySelectorAll(".looks button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.c===c));follow=true;shown="";msg=null;const m=document.querySelector('meta[name="theme-color"]');if(m)m.content={rost:"#120a10",ark:"#d8412a",band:"#062a2e"}[c];idle();layout();}
