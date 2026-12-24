@@ -2816,10 +2816,10 @@ function toast(msg,kind){const el=$("toast");el.textContent=msg;el.className="";
 function setSt(id,html,cls){const e=$(id);e.className="status "+(cls||"");e.innerHTML=html;}
 
 try{
-  if(window.self!==window.top){
+  if(window.self!==window.top&&!window.KS_PARTS){
     const b=document.createElement("div");
     b.style.cssText="position:fixed;top:0;left:0;right:0;z-index:99999;background:#ffd23f;color:#06142e;font:700 11px/1.5 -apple-system,sans-serif;padding:9px 12px;text-align:center";
-    b.textContent="⚠︎ Förhandsvisning — filval kan blockeras här. Öppna appen via Netlify.";
+    b.textContent="⚠︎ Förhandsvisning — filval kan blockeras här. Öppna appen i webbläsaren.";
     document.body.prepend(b);
   }
 }catch(e){}
@@ -3835,7 +3835,7 @@ async function aiRun(L,R,sr,h){
   for(const tier of tiers){
     const md=tier.md;let model;
     if(!(await okToFetch([md],!!h.ask)))throw WIFI();
-    try{model=await fetchAsset(md,p=>h.onP&&h.onP({dl:p,mb:Math.round(md.size/1e6)}));}catch(e){lastErr=e;if(md!==cpu)continue;throw e;}
+    try{model=await fetchAsset(md,p=>h.onP&&h.onP({dl:p,mb:Math.round((window.KS_PARTS?KS_PARTS[md.file].size:md.size)/1e6)}));}catch(e){lastErr=e;if(md!==cpu)continue;throw e;}
     if(h.alive&&!h.alive())throw Object.assign(new Error("Avbruten"),{cancel:true});
     if(h.onTier)h.onTier(tier);
     const job=oneShot({type:"mdx",L:L.slice(),R:R.slice(),sr,model:model.slice(0),dimf:md.dimf,nf:md.nf,comp:md.comp,prim:md.prim,kara:md.kara,ep:tier.ep,threads:tier.threads,pool:tier.threads===1?poolSize():0,
@@ -4064,7 +4064,7 @@ async function syncText(force){
     const lg=effLang(lines);
     if(!segs||force||rec.segsLang!==lg){
       r=await asrRun(audio,sr,lines,lg,{ask:true,alive,setCancel:c=>{my.cancel=c;},onP:m=>{
-        if(m.dl!=null)jobShow(m.dl*100,"Hämtar lyssnar-AI…","160 MB — bara första gången. Använd wifi.",true);
+        if(m.dl!=null)jobShow(m.dl*100,"Hämtar lyssnar-AI…","Bara första gången. Använd wifi.",true);
         else if(m.total)jobShow(m.p,"AI lyssnar på sången… "+m.ci+"/"+m.total,m.eta>0?"Ca "+fmtDur(m.eta)+" kvar":"Snart klart",true);
         else jobShow(m.p,""+m.label+"…","",true);
       }});
@@ -4103,7 +4103,7 @@ async function listenWrite(){
   jobShow(0,"AI lyssnar på sången…","",true);
   try{
     const r=await asrRun(monoOf(base.voc.L,base.voc.R),buf.sampleRate,null,langSel,{ask:true,alive:()=>mySong===songId&&fg===my,setCancel:c=>{my.cancel=c;},onP:m=>{
-      if(m.dl!=null)jobShow(m.dl*100,"Hämtar lyssnar-AI…","160 MB — bara första gången. Använd wifi.",true);
+      if(m.dl!=null)jobShow(m.dl*100,"Hämtar lyssnar-AI…","Bara första gången. Använd wifi.",true);
       else if(m.total)jobShow(m.p,"AI lyssnar på sången… "+m.ci+"/"+m.total,m.eta>0?"Ca "+fmtDur(m.eta)+" kvar":"Snart klart",true);
       else jobShow(m.p,""+m.label+"…","",true);
     }});

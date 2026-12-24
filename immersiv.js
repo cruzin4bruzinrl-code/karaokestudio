@@ -109,6 +109,7 @@ V2.song=()=>{
   const has=!!cur;el.classList.toggle("song",has);el.classList.toggle("has",has&&LN.length>0);
   G("vEmpty").hidden=has;G("vNow").hidden=!has;if(!has&&singing)sing(false);
   if(has)G("vNow").firstChild.textContent=cur.title;
+  el.classList.toggle("wait",has&&ai.state!=="done"&&ai.state!=="fail"&&stereo&&!cur.instr);
   tune();idle();dockH();
 };
 function tune(){G("vKv").textContent="Tonart "+(semi>0?"+":semi<0?"−":"")+Math.abs(semi);G("vTv").textContent="Tempo "+Math.round(tempo*100)+" %";}
@@ -117,17 +118,20 @@ function tune(){G("vKv").textContent="Tonart "+(semi>0?"+":semi<0?"−":"")+Math
 let job=null,msg=null,busy=false;
 function put(a,b,act,fn){const p=G("vAns");p.textContent=a||"";if(b){const s=document.createElement("span");s.textContent=b;p.append(s);}const x=G("vAct");x.hidden=!act;x.textContent=act||"";x.onclick=fn||null;dockH();}
 const clean=s=>String(s||"").replace(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF]\uFE0F?\s*/gu,"").replace(/…$/,"").trim();
-V2.job=o=>{if(!o){if(job){job=null;G("vJob").hidden=true;idle();}return;}job=Object.assign(job||{},Object.fromEntries(Object.entries(o).filter(e=>e[1]!=null)));if(!busy)idle();};
+V2.job=o=>{el.classList.toggle("wait",!!cur&&ai.state!=="done"&&ai.state!=="fail"&&stereo&&!cur.instr);if(!o){if(job){job=null;G("vJob").hidden=true;idle();}return;}job=Object.assign(job||{},Object.fromEntries(Object.entries(o).filter(e=>e[1]!=null)));if(!busy)idle();};
 function say(a,b){msg={a,b,id:cur&&cur.id};idle();}V2.say=say;
 function idle(){
   if(busy||!cur)return;
-  if(job){G("vJob").hidden=false;G("vJob").firstChild.style.width=cl(job.p||0,0,100)+"%";put(clean(job.label)+" "+Math.round(job.p||0)+" %",clean(job.sub),job.x?"Avbryt":"",()=>$("jobX").click());return;}
+  if(job){G("vJob").hidden=false;G("vJob").firstChild.style.width=cl(job.p||0,0,100)+"%";
+    /* tydliga steg: var i arbetet är vi, och vad händer sen */
+    const lb=clean(job.label),st=/Skapar|Skiljer|kör-modellen/i.test(lb)?0:/Delar upp|Analys/i.test(lb)&&!analyzed?1:/lyssn|takt|orden|Gemini|ljudet|text/i.test(lb)?3:2,of=lyrics.length?3:2,nm=["","Förbereder låten","Tar bort sången","Lägger texten i takt"][st];
+    put(st&&ai.state!=="done"||st===3?"Steg "+st+" av "+of+": "+nm+", "+Math.round(job.p||0)+" %":lb+", "+Math.round(job.p||0)+" %",st===1?"Sedan tas sången bort. Det tar några minuter.":/Hämtar/.test(lb)?"Hämtar det som behövs. "+clean(job.sub):clean(job.sub),job.x?"Avbryt":"",()=>$("jobX").click());return;}
   G("vJob").hidden=true;
   if(msg&&msg.id===cur.id){put(msg.a,msg.b,hist.length&&histId===cur.id?"Ångra":"",undo);return;}
   if(ai.state==="fail")put("Sången kunde inte tas bort helt.",ai.err,"Försök igen",()=>$("bAiRun").click());
   else if(!stereo)put("Låten är i mono.","Då går det inte att ta bort sången.");
   else if(ai.state==="done"&&!lyrics.length)put("Sången är borta.","Lägg in texten så kan du sjunga med.");
-  else if(ai.state==="done")put("Säg hur du vill ha låten.",{rost:"Eller tryck på en röst för att ta bort den.",ark:"Eller tryck på en rad för att byta. Tryck på namnet under för att rätta.",band:"Eller dra ett band i sidled."}[con]);
+  else if(ai.state==="done")put("Klar att sjunga. Säg hur du vill ha låten.",{rost:"Eller tryck på en röst för att ta bort den.",ark:"Eller tryck på en rad för att byta. Tryck på namnet under för att rätta.",band:"Eller dra ett band i sidled."}[con]);
   else put("Förbereder låten.");
 }
 function dockH(){const h=G("vDock").offsetHeight;if(h!==dockH.v){dockH.v=h;el.style.setProperty("--dh",h+"px");layout();}}
@@ -375,7 +379,8 @@ draw=dt=>{
     const dist=Math.max(5.6,4.4/Math.min(cam.aspect*1.25,1))+sm*.2+(filming&&W>H?1.1:0),a=Math.sin(time*.13)*.13,sp=2*dist*Math.tan(16*Math.PI/180),dh=dockH.v||300;
     const c=mix(cur?(H*.27+H-dh+30)/2/H:.325,filming?(W>H?.735:.63):(H*.44+H-150)/2/H,sm),cy=1.02+(c-.5)*sp;
     cam.position.set(Math.sin(a)*dist,cy+.12,Math.cos(a)*dist);cam.lookAt(0,cy,0);R.render(S1,cam);
-    if(!singing&&!filming&&cur)[...G("vTags").children].forEach(b=>{v.set(...TAG[b.dataset.s]).project(cam);const w=b.offsetWidth;b.style.transform=`translate(${cl((v.x+1)/2*W-w/2,6,W-w-6)}px,${(1-v.y)/2*H-22}px)`;});
+    const low=G("vLyr").offsetTop+G("vLyr").offsetHeight+4;
+    if(!singing&&!filming&&cur)[...G("vTags").children].forEach(b=>{v.set(...TAG[b.dataset.s]).project(cam);const w=b.offsetWidth;b.style.transform=`translate(${cl((v.x+1)/2*W-w/2,6,W-w-6)}px,${Math.max((1-v.y)/2*H-22,low)}px)`;});
   }else if(con==="band"){
     const dist=7;cam.position.set(0,0,dist);cam.lookAt(0,0,0);const per=2*dist*Math.tan(16*Math.PI/180)/H,far=[.08,.42,.17,.74,.84];
     RO.forEach(([s],i)=>{const o=rib[s],m=o.material.uniforms,near=i<2?ys[i]-12:ys[2]-12+(i-3)*26,y=cur?mix(near,far[i]*H,sm):[.1,.24,.36,.48,.58][i]*H;
