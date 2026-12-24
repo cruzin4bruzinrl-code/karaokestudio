@@ -58,7 +58,7 @@ sub('index.html',[
 ])
 # --- bygg versionen inne i Claude
 shutil.rmtree(O,ignore_errors=True);os.makedirs(O+'m');os.makedirs(O+'ort')
-for d in('fonts','looks','lex'):shutil.copytree(K+d,O+d)
+for d in('fonts','looks','lex','video'):shutil.copytree(K+d,O+d)
 for f in('immersiv.js','immersiv.css','three.min.js','icon-192.png'):shutil.copy(K+f,O+f)
 for f in('ort.webgpu.min.js','ort-wasm-simd-threaded.jsep.mjs','ort-wasm-simd-threaded.jsep.wasm'):shutil.copy('/home/claude/work/ort/package/dist/'+f,O+'ort/'+f)
 C=28_000_000;parts={}
@@ -76,7 +76,7 @@ boot='''<script>
 window.KS_PARTS=%s;
 window.KS_ORT_BASE=new URL("ort/",document.baseURI).href;
 window.KS_CLAUDE=window.claude&&claude.use?claude.use("sample").catch(()=>null):Promise.resolve(null);
-window.KS_SAVE=async(blob,name)=>{try{const d=await claude.use("downloads");if(!d)throw 0;await d.save({filename:name,data:blob});}catch(e){if(window.toast)toast("Filen sparades inte. Öppna appen i webbläsaren och prova igen.","e");}};
+window.KS_SAVE=async(blob,name)=>{const m={too_large:"Filen är för stor för Claude-appen. Öppna appen på claude.ai i webbläsaren och spara där.",host_unavailable:"Claude-appen kan inte spara filer här. Öppna appen på claude.ai i webbläsaren.",rejected_extension:"Det filformatet går inte att spara inne i Claude. Spara videon i stället."};try{const d=await claude.use("downloads");if(!d)throw{code:"host_unavailable"};await d.save({filename:name,data:blob});if(window.toast)toast("Sparad","s");}catch(e){if(e&&e.code==="declined")return;if(window.toast)toast(m[e&&e.code]||"Filen sparades inte. Prova igen.","e");}};
 {let m0="",t0=0;window.confirm=m=>{if(m===m0&&Date.now()-t0<6000){m0="";return true;}m0=m;t0=Date.now();if(window.toast)toast("Tryck en gång till för att bekräfta.");return false;};}
 </script>
 '''%json.dumps(parts)

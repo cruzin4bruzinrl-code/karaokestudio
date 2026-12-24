@@ -1,7 +1,7 @@
 /* KaraokeStudio service worker
    1) Appskalet fungerar offline (nätet först, så nya versioner alltid syns direkt).
    2) Sidan får COOP/COEP-huvuden → flertrådad, snabbare AI även utan serverinställningar. */
-const SHELL="ks-shell-v30";
+const SHELL="ks-shell-v31";
 self.addEventListener("install",()=>self.skipWaiting());
 self.addEventListener("activate",e=>e.waitUntil(self.clients.claim()));
 function isolate(res){
@@ -16,7 +16,7 @@ self.addEventListener("fetch",e=>{
   const u=new URL(r.url);
   if(u.origin!==self.location.origin)return;
   const isDoc=r.mode==="navigate";
-  const isShell=isDoc||/\/(manifest\.webmanifest|icon-[a-z0-9-]+\.png|fonts\/[a-z0-9-]+\.woff2?|looks\/[a-z]+\.webp|three\.min\.js|immersiv\.(js|css))$/.test(u.pathname);
+  const isShell=isDoc||/\/(manifest\.webmanifest|icon-[a-z0-9-]+\.png|fonts\/[a-z0-9-]+\.woff2?|looks\/[a-z]+\.webp|video\/[a-z]+\.js|three\.min\.js|immersiv\.(js|css))$/.test(u.pathname);
   if(!isShell)return;
   e.respondWith((async()=>{
     const cache=await caches.open(SHELL);
