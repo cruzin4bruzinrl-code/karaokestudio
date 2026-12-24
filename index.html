@@ -2296,8 +2296,23 @@ async function mdx(m){
   ort.env.wasm.wasmPaths=m.ortBase;ort.env.wasm.numThreads=m.threads||1;
   const modelU8=new Uint8Array(m.model);
   const mk=ep=>ort.InferenceSession.create(modelU8,{executionProviders:[ep],graphOptimizationLevel:"all",freeDimensionOverrides:{batch_size:1}});
-  const sess=await mk(m.ep);
-  const inName=sess.inputNames[0],outName=sess.outputNames[0];
+  /* flera kärnor utan delat minne: varje hjälpare räknar egna bitar av låten i en egen tråd */
+  const pool=[];
+  if(m.ep==="wasm"&&m.pool>1){
+    const src='let S,o;onmessage=async e=>{const d=e.data;try{if(d.model){importScripts(d.base+"ort.webgpu.min.js");o=self.ort;o.env.wasm.wasmPaths=d.base;o.env.wasm.numThreads=1;S=await o.InferenceSession.create(new Uint8Array(d.model),{executionProviders:["wasm"],graphOptimizationLevel:"all",freeDimensionOverrides:{batch_size:1}});postMessage({ok:1});}else{const f={};f[S.inputNames[0]]=new o.Tensor("float32",d.X,d.dims);const q=await S.run(f),y=q[S.outputNames[0]].data.slice();postMessage({i:d.i,y},[y.buffer]);}}catch(x){postMessage({i:d.i,err:String(x&&x.message||x)});}};';
+    const url=URL.createObjectURL(new Blob([src],{type:"text/javascript"}));
+    /* en i taget: startar inte fler än minnet räcker till */
+    for(let k=0;k<m.pool;k++){
+      const w=new Worker(url),ok=await new Promise(res=>{const t=setTimeout(()=>res(false),45000);w.onmessage=e=>{clearTimeout(t);res(!!e.data.ok);};w.onerror=()=>{clearTimeout(t);res(false);};w.postMessage({model:modelU8.slice().buffer,base:m.ortBase});});
+      if(!ok){w.terminate();break;}
+      pool.push({w,n:0,job:{}});
+    }
+    if(pool.length<2){pool.forEach(p=>p.w.terminate());pool.length=0;}
+    pool.forEach(p=>{const fail=e=>{p.dead=true;for(const i in p.job)p.job[i].rej(new Error(e));p.job={};p.n=0;};
+      p.w.onmessage=e=>{const d=e.data,j=p.job[d.i];if(!j)return;delete p.job[d.i];p.n--;d.err?(p.dead=true,j.rej(new Error(d.err))):j.res(d.y);};p.w.onerror=()=>fail("hjälparen stannade");});
+  }
+  let sess=pool.length?null:await mk(m.ep);
+  const inName=sess&&sess.inputNames[0],outName=sess&&sess.outputNames[0];
   const L=resample(m.L,sr0,SR),R=resample(m.R,sr0,SR),n=L.length;
   const NF=m.nf||6144,HOP=1024,T=256,CH=HOP*(T-1),OV=16384,HALF=NF/2,FT=dimf*T,step=CH-OV;
   const win=hann(NF),env=new Float64Array(NF+CH);
@@ -2321,8 +2336,8 @@ async function mdx(m){
     return X;
   }
   async function infer(s,X){
-    const feeds={};feeds[inName]=new ort.Tensor("float32",X,[1,4,dimf,T]);
-    const out=await s.run(feeds),Y=out[outName].data;
+    const feeds={};feeds[inName||s.inputNames[0]]=new ort.Tensor("float32",X,[1,4,dimf,T]);
+    const out=await s.run(feeds),Y=out[outName||s.outputNames[0]].data;
     if(!Y||Y.length!==4*FT)throw new Error("AI-motorn gav fel format");
     for(let i=0;i<Y.length;i+=997)if(!isFinite(Y[i]))throw new Error("AI-motorn gav ogiltiga värden");
     return Y;
@@ -2340,10 +2355,20 @@ async function mdx(m){
     }
   }
   const t0=Date.now();
+  const isQuiet=st=>{if(!m.kara)return false;let pk=0;for(let i=st;i<Math.min(n,st+CH);i+=5){const v=Math.abs(L[i])+Math.abs(R[i]);if(v>pk)pk=v;}return pk<.004;};   /* ingen sång här: hoppa över */
+  const ahead={};let nextUp=0;
+  const send=(p,i)=>{p.n++;ahead[i]=new Promise((res,rej)=>{p.job[i]={res,rej};}).catch(e=>{console.warn("hjälpare",e);return null;});const X=spec(starts[i]);p.w.postMessage({i,X,dims:[1,4,dimf,T]},[X.buffer]);};
+  const feed=()=>{for(;nextUp<starts.length;nextUp++){if(isQuiet(starts[nextUp])){ahead[nextUp]=Promise.resolve(new Float32Array(4*FT));continue;}
+    const p=pool.filter(p=>!p.dead&&p.n<2).sort((a,b)=>a.n-b.n)[0];if(!p||Object.keys(ahead).length>pool.length*3)break;send(p,nextUp);}};
   for(let ci=0;ci<starts.length;ci++){
-    const st=starts[ci];let quiet=false;
-    if(m.kara){let pk=0;for(let i=st;i<Math.min(n,st+CH);i+=5){const v=Math.abs(L[i])+Math.abs(R[i]);if(v>pk)pk=v;}quiet=pk<.004;}   /* ingen sång här: hoppa över */
-    const Y=quiet?new Float32Array(4*FT):await infer(sess,spec(st));
+    const st=starts[ci];let Y=null;
+    if(pool.length){
+      feed();const w=ahead[ci];
+      if(w){const tick=setInterval(feed,60);Y=await w;clearInterval(tick);delete ahead[ci];}
+      if(Y)for(let i=0;i<Y.length;i+=997)if(!isFinite(Y[i])){Y=null;break;}
+      if(!Y&&nextUp<=ci)nextUp=ci+1;
+    }
+    if(!Y)Y=isQuiet(st)?new Float32Array(4*FT):await infer(sess||(sess=await mk(m.ep)),spec(st));
     aL.fill(0);aR.fill(0);
     for(let t=0;t<T;t++){
       zre.fill(0);zim.fill(0);
@@ -2371,7 +2396,8 @@ async function mdx(m){
     const done=ci+1,eta=Math.round((Date.now()-t0)/done*(starts.length-done)/1000);
     say(done/starts.length*97,m.kara?"AI skiljer på rösterna":"AI tar bort sången",{ci:done,total:starts.length,eta});
   }
-  try{if(sess.release)await sess.release();}catch(e){}
+  pool.forEach(p=>p.w.terminate());
+  try{if(sess&&sess.release)await sess.release();}catch(e){}
   const n0=m.L.length;let qL=pL,qR=pR;
   if(sr0!==SR){qL=resample(pL,SR,sr0);qR=resample(pR,SR,sr0);}
   if(m.kara){if(qL.length!==n0){const a=new Float32Array(n0),b=new Float32Array(n0);a.set(qL.subarray(0,n0));b.set(qR.subarray(0,n0));qL=a;qR=b;}
@@ -3730,6 +3756,8 @@ const WHM={enc:{file:"base-encoder.int8.onnx",size:29120534,min:2.5e7,urls:["./b
            tok:{file:"base-tokens.txt",size:816730,min:5e5,urls:["./base-tokens.txt",WHB+"base-tokens.txt"]}};
 const isMobile=()=>/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
 const cores=()=>{const hc=navigator.hardwareConcurrency||4;return Math.max(1,hc>=8?6:Math.min(4,hc-1));};
+/* hur många hjälpare som ryms: kärnor och minne avgör */
+const poolSize=()=>window.KS_POOL!=null?window.KS_POOL:Math.max(0,Math.min(isMobile()?3:6,(navigator.hardwareConcurrency||2)-2,Math.floor((navigator.deviceMemory||4)/2)));
 const isoThreads=()=>self.crossOriginIsolated&&cores()>1?cores():1;
 /* stora modeller hämtas inte över mobilnät utan att du sagt ja */
 async function isCached(a){try{const c=await caches.open("ks-models-v1"),hit=await c.match(a.file);return !!hit;}catch(e){return false;}}
@@ -3810,7 +3838,7 @@ async function aiRun(L,R,sr,h){
     try{model=await fetchAsset(md,p=>h.onP&&h.onP({dl:p,mb:Math.round(md.size/1e6)}));}catch(e){lastErr=e;if(md!==cpu)continue;throw e;}
     if(h.alive&&!h.alive())throw Object.assign(new Error("Avbruten"),{cancel:true});
     if(h.onTier)h.onTier(tier);
-    const job=oneShot({type:"mdx",L:L.slice(),R:R.slice(),sr,model:model.slice(0),dimf:md.dimf,nf:md.nf,comp:md.comp,prim:md.prim,kara:md.kara,ep:tier.ep,threads:tier.threads,
+    const job=oneShot({type:"mdx",L:L.slice(),R:R.slice(),sr,model:model.slice(0),dimf:md.dimf,nf:md.nf,comp:md.comp,prim:md.prim,kara:md.kara,ep:tier.ep,threads:tier.threads,pool:tier.threads===1?poolSize():0,
       validate:!!tier.validate,clean:LS.get("ks_clean",true)?1:0,parts:!!h.onPart&&md.prim==="voc",ortBase:ORT_BASE},null,
       {done:"mdxDone",limit:tier.ep==="webgpu"?75000:240000,onMsg:m=>{
         if(m.type==="progress"){if(h.onP)h.onP(m);}
